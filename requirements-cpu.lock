@@ -12,7 +12,7 @@
 # install differ only in torch's build and the absence of the nvidia-*/triton wheels.
 #
 # Regeneration command (run from the repo root, AFTER requirements.lock is current):
-#   echo "torch==2.14.0+cpu" > tmp/torch-cpu-override
+#   echo "torch==2.15.0+cpu" > tmp/torch-cpu-override
 #   uv pip compile pyproject.toml \
 #     --extra ml --extra api --extra observability --extra juniper-data \
 #     --index-strategy unsafe-best-match \
@@ -29,6 +29,9 @@
 # and re-run the command above so torch's own transitive pins (setuptools, sympy,
 # networkx, ...) move with it. The +cpu local-version segment is what makes uv resolve
 # against the CPU wheel, whose metadata declares no nvidia-* dependencies at all.
+# requirements.lock is resolved at the same ARG (``--constraint tmp/torch-constraint``,
+# its own header), and `Lockfile Freshness` fails it when it holds another torch's CUDA
+# stack, so a torch bump regenerates that lock first, then this one.
 #
 # CI: `Lockfile Freshness` asserts every name-form dependency of pyproject.toml (base +
 # the four extras above, torch excepted) is pinned here, so a dependency added to

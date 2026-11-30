@@ -51,16 +51,19 @@ The workflow does not currently have `workflow_dispatch` enabled. To trigger man
 | Missing on Dependabot runs | **Green no-op** — regenerate both locks locally or register the PAT under **Settings → Secrets → Dependabot** |
 | Missing on non-Dependabot runs | Hard fail (secret misconfiguration) |
 
-CI job **Lockfile Freshness** still blocks merge when `requirements.lock` no longer satisfies `pyproject.toml`, even if auto-regen no-ops. It does not compare the two locks' versions.
+CI job **Lockfile Freshness** still blocks merge when `requirements.lock` no longer satisfies `pyproject.toml`, even if auto-regen no-ops. It resolves at the Dockerfile's `ARG TORCH_VERSION`, so it also fails a lock that holds another torch's CUDA stack. It does not compare the two locks' versions.
 
 ```bash
-# GPU lock half, matching the workflow (fresh output in the repo's gitignored tmp/, never /tmp,
-# then move it into place). Run from the repo root.
+# GPU lock half, matching the workflow: torch held at the Dockerfile's pin, fresh output in the
+# repo's gitignored tmp/ (never /tmp), then moved into place. Run from the repo root.
 # requirements-cpu.lock must then be re-derived; full script for both locks:
 # notes/DEPENDENCY_UPDATE_WORKFLOW.md#regenerating-both-locks
+mkdir -p tmp
+echo "torch==$(sed -n 's/^ARG TORCH_VERSION=//p' Dockerfile)" > tmp/torch-constraint
 uv pip compile pyproject.toml \
   --extra ml --extra api --extra observability --extra juniper-data \
   --index-strategy unsafe-best-match --no-emit-package torch \
+  --constraint tmp/torch-constraint \
   -o tmp/requirements.lock.check
 mv tmp/requirements.lock.check requirements.lock
 ```

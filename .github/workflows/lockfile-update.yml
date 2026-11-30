@@ -5,10 +5,10 @@
 # Application:   juniper_cascor
 # File Name:     lockfile-update.yml
 # Author:        Paul Calnon
-# Version:       0.2.2
+# Version:       0.3.0
 #
 # Date Created:  2026-03-02
-# Last Modified: 2026-11-24
+# Last Modified: 2026-11-30
 #
 # License:       MIT License
 # Copyright:     Copyright (c) 2024-2026 Paul Calnon
@@ -47,6 +47,25 @@
 #    (charset-normalizer/filelock/sentry-sdk on #518) into the release PR. The
 #    required `Lockfile Freshness` gate is constraint-mode and does NOT fail on
 #    newer-upstream-exists, so skipping release/** leaves it green.
+#
+#    torch held at the Dockerfile's ARG TORCH_VERSION (2026-11-30, a port of
+#    juniper-cascor-worker#240): the GPU regen resolved torch UNPINNED, so
+#    requirements.lock took the CUDA stack of PyPI's newest torch, while the image
+#    and requirements-cpu.lock follow the ARG. #744's regen commit (2026-11-03) gave
+#    the lock torch 2.15.0's stack (cuda-toolkit 13.2.2, triton 3.9.0) under a
+#    Dockerfile pinning 2.14.0 (13.0.3, triton 3.8), and nothing went red: ci.yml's
+#    Lockfile Freshness gate resolved torch unpinned as well. Both now write
+#    torch==${TORCH_VERSION} to tmp/torch-constraint and pass it as --constraint.
+#    The path is repo-relative because uv writes the GPU command into the lock's
+#    header; tmp/ is gitignored, and the commit step commits the two locks only.
+#    The GPU recipe, from the repo root (the step below writes to /tmp/ instead;
+#    nothing on a developer host is written there):
+#       mkdir -p tmp
+#       echo "torch==$(sed -n 's/^ARG TORCH_VERSION=//p' Dockerfile)" > tmp/torch-constraint
+#       uv pip compile pyproject.toml --extra ml --extra api --extra observability \
+#         --extra juniper-data --index-strategy unsafe-best-match --no-emit-package torch \
+#         --constraint tmp/torch-constraint -o tmp/requirements.lock.check
+#       mv tmp/requirements.lock.check requirements.lock
 #
 # References:
 #    - Step 7.5.2: Dependency Update Workflow (POLYREPO_MIGRATION_PLAN.md)
@@ -130,10 +149,27 @@ jobs:
       - name: Regenerate requirements.lock
         if: steps.gate.outputs.proceed == 'true'
         run: |
+          set -euo pipefail
+
           echo "╔════════════════════════════════════════════════════════════╗"
           echo "║       Juniper Cascor - Regenerate Lockfile                 ║"
           echo "╚════════════════════════════════════════════════════════════╝"
 
+          # Resolve at the torch the image ships, the Dockerfile's ARG TORCH_VERSION, never at
+          # PyPI's newest: torch's CUDA stack differs between releases (2.14.0 needs
+          # cuda-toolkit 13.0.3 and triton 3.8, 2.15.0 needs 13.2.2 and triton 3.9), and the
+          # CPU step below derives the image's lock from this one. The constraint's path is
+          # repo-relative because uv writes this command into the lock's header.
+          TORCH_VERSION="$(sed -n 's/^ARG TORCH_VERSION=//p' Dockerfile)"
+          if [ -z "${TORCH_VERSION}" ]; then
+            echo "::error::Dockerfile declares no ARG TORCH_VERSION — cannot resolve requirements.lock against the torch the image ships."
+            exit 1
+          fi
+          mkdir -p tmp
+          echo "torch==${TORCH_VERSION}" > tmp/torch-constraint
+
+          # A fresh -o path, not requirements.lock: uv reads an existing -o file as pin
+          # preferences and would keep the old pins.
           uv pip compile pyproject.toml \
             --extra ml \
             --extra api \
@@ -141,6 +177,7 @@ jobs:
             --extra juniper-data \
             --index-strategy unsafe-best-match \
             --no-emit-package torch \
+            --constraint tmp/torch-constraint \
             -o /tmp/requirements.lock.check
 
           mv /tmp/requirements.lock.check requirements.lock

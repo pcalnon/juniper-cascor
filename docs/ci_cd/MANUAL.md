@@ -1,7 +1,7 @@
 # CI/CD Manual
 
 **Project**: Juniper Cascor  
-**Version**: 0.3.24  
+**Version**: 0.3.25  
 **Reference**: CASCOR-P1-007
 
 ---
@@ -372,7 +372,7 @@ Secrets are not readable in job `if:` expressions, so the first step exports `HA
 
 Regenerate **both** locks with the recipe in [Regenerating both locks](../../notes/DEPENDENCY_UPDATE_WORKFLOW.md#regenerating-both-locks). Commit `requirements.lock` and `requirements-cpu.lock` together. The workflow message is `[dependabot skip] Update requirements.lock and requirements-cpu.lock`.
 
-The freshness error text names only `uv pip compile ... --upgrade -o requirements.lock`. That leaves the image lock on the previous resolution. The CPU check in the same job only requires dependency names to be present, so version skew between the two locks stays green.
+The freshness error text gives the GPU half of that recipe, with the Dockerfile's torch filled in, and says to re-derive the image lock with the recipe in its header. Both the regen and the freshness gate resolve at the Dockerfile's `ARG TORCH_VERSION` (`--constraint tmp/torch-constraint`, since 2026-11-30, a port of juniper-cascor-worker#240), so the gate fails a GPU lock that holds another torch's CUDA stack. Before that both resolved torch unpinned: [#744](https://github.com/pcalnon/juniper-cascor/pull/744)'s regen gave `requirements.lock` torch 2.15.0's stack under `ARG TORCH_VERSION=2.14.0`, and the gate passed it. The CPU check in the same job only requires dependency names to be present, so version skew between the two locks stays green.
 
 A conf-file `torch` bump (Dependabot's `python-minor` group writes `conf/requirements*.txt`) leaves the image on `ARG TORCH_VERSION`. [#701](https://github.com/pcalnon/juniper-cascor/pull/701) moved those conf lines to `torch==2.14.1` while the Dockerfile and the CPU lock header stayed at `2.14.0`. The same skip commit moved `filelock` to `4.0.11` and `websockets` to `17.2` in both locks after Dependabot had written `filelock==4.0.9` and left `websockets==17.1` in the conf freezes.
 
@@ -807,6 +807,7 @@ If environment setup fails:
 | Lockfile Freshness red; Update Lockfile green with no commit | Dependabot PAT gate no-op | Register `CROSS_REPO_DISPATCH_TOKEN` under Dependabot secrets, or push a local regen |
 | Update Lockfile fails on a human `pyproject.toml` PR | Actions PAT missing | Restore Actions secret or commit the lock in the PR |
 | Freshness fails after a range bump | Lock cannot satisfy new mins | Regen both locks ([recipe](../../notes/DEPENDENCY_UPDATE_WORKFLOW.md#regenerating-both-locks)) |
+| Freshness fails with `does not resolve with torch==X.Y.Z` (`No solution found`) | `requirements.lock` holds another torch's CUDA stack than `ARG TORCH_VERSION`, e.g. after an ARG bump | Regen both locks; the recipe holds torch at the ARG |
 
 ### Publish Failures
 
