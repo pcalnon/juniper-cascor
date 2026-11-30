@@ -133,6 +133,15 @@ class TestConfigureSentry:
             assert call_kwargs["dsn"] == "https://examplePublicKey@o0.ingest.sentry.io/0"
             assert call_kwargs["release"] == "test-service@1.0.0"
 
+    def test_passes_cascor_traces_rate_and_profiling_options(self):
+        """R15: the wrapper both init sites call pins the traces rate and turns profiling on (juniper-observability 0.4.4)."""
+        with patch("sentry_sdk.init") as mock_init:
+            configure_sentry("https://examplePublicKey@o0.ingest.sentry.io/0", "test-service", "1.0.0")
+            call_kwargs = mock_init.call_args[1]
+            assert call_kwargs["traces_sample_rate"] == 1.0
+            assert call_kwargs["profile_session_sample_rate"] == 1.0
+            assert call_kwargs["profile_lifecycle"] == "trace"
+
 
 @pytest.mark.unit
 class TestRequestIdMiddleware:

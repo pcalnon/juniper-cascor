@@ -5,7 +5,7 @@
 **Author**: Paul Calnon
 **License**: MIT License
 **Version**: 0.14.0
-**Last Updated**: 2026-11-24
+**Last Updated**: 2026-11-30
 
 ---
 
@@ -384,6 +384,7 @@ When `JUNIPER_CASCOR_SENTRY_DSN` is set:
 
 - Automatic error reporting
 - Release tracking with API version
+- Continuous profiling while a sampled trace runs (`profile_lifecycle="trace"`), in the service and the CLI alike: both init sites call `api.observability.configure_sentry`
 
 ### Health Probes
 
