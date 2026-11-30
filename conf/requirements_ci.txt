@@ -155,7 +155,7 @@ responses==0.26.3
 rfc3986==2.0.0
 rich==15.0.0
 SecretStorage==3.5.0
-sentry-sdk==2.75.0
+sentry-sdk==3.0.1
 setuptools==84.2.1
 six==1.17.0
 sortedcontainers==2.4.0
