@@ -78,6 +78,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Ruleset 15081045 gains the context, from 24 to 25, once this merges. `docs/ci_cd/BRANCH_PROTECTION.md` (0.4.6),
     `docs/ci_cd/MANUAL.md` (0.3.23), `docs/ci_cd/REFERENCE.md`, `docs/ci_cd/QUICK_START.md`, `docs/REFERENCE.md` and
     `AGENTS.md` describe it.
+- **The service profiles with Sentry, as the CLI already did: `profile_session_sample_rate=1.0` and
+  `profile_lifecycle="trace"`, from `src/api/observability.py`'s `configure_sentry`, which both init sites now
+  call** (R15 of juniper-ml's R-OBS-SC-2 follow-ups; juniper-observability 0.4.4).
+  - With a DSN set, the SDK profiles every thread while a sampled trace runs, and cascor's traces rate is 1.0. A
+    profile chunk carries code locations and thread names, but no frame locals, request data or source context,
+    and no hook sees it (juniper-observability 0.4.4's measurement).
+  - Before this, only `src/main.py`'s bootstrap passed the two options, and it runs only in the CLI. The service
+    starts from `src/server.py` (the Dockerfile's `CMD`) or `uvicorn api.app:create_app --factory`, and neither
+    imports `main`, so the service profiled nothing.
+  - One wrapper for both sites also keeps the SDK's re-init rule. The SDK keeps one continuous profiler per process,
+    and a later `sentry_sdk.init` can turn profiling off or leave an earlier init's profiler running, depending on
+    the sentry-sdk release (2.38.0 changed it) and that init's options. A process that initializes twice must pass
+    the same profiling options each time.
+  - `AGENTS.md`'s Sentry section says so.
 
 ### Fixed
 
@@ -389,6 +403,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/testing/REFERENCE.md`'s auth and rate-limit scenario. Each now names the set `src/api/middleware.py` holds
   (the three health paths, `/metrics` and `/metrics/`) and says why the docs surface is not in it. Documentation only:
   no code or test changes (finding B-10 of the R-OBS-SC-2 follow-ups' validation fix pass).
+- **Sentry initializes on sentry-sdk 3.x, in the service and the CLI: `juniper-observability>=0.4.4`,
+  `sentry-sdk>=2.35.0,<4`, the CLI's bootstrap through the service's wrapper, and a test that runs both on the real
+  SDK** (R15 of juniper-ml's R-OBS-SC-2 follow-ups,
+  `notes/JUNIPER_2026-11-23_JUNIPER-ECOSYSTEM_R-OBS-SC-2-FOLLOW-UPS-REMAINING-TASKS.md`).
+  - **The defect.** Until #785 (2026-11-30 15:31Z), both locks pinned `sentry-sdk==3.0.0` beside
+    `juniper-observability==0.4.2`. Once `JUNIPER_CASCOR_SENTRY_DSN` was set, both init sites raised
+    `TypeError: Unknown option 'send_default_pii'`. The service's lifespan did, because 0.4.2's `configure_sentry`
+    passes that option and three more that sentry-sdk 3.0.0 removed. So did the CLI's bootstrap in `src/main.py`,
+    whose own `sentry_sdk.init` passed three of them. An image built from `main` (it installs
+    `requirements-cpu.lock`) therefore did not start with a DSN set. #785's lock regeneration moved both locks to
+    observability 0.4.4 and sentry-sdk 3.0.2, which mended the service but not the CLI, and the floors still
+    admitted 0.4.2. No deployment sets a DSN, so nothing failed in service.
+  - **The floors.** `juniper-observability>=0.4.4` (was `>=0.4.2`): 0.4.3 (PyPI, 2026-11-27) passes 3.x's options on
+    3.x and 0.4.2's on 2.x, and 0.4.4 (PyPI, 2026-11-30) adds the two profiling arguments the wrapper now passes.
+    `sentry-sdk>=2.35.0,<4` (was `>=2.0.0`): below 2.35.0, `configure_sentry` raises
+    `TypeError: Unknown option 'enable_logs'`, and no 4.x has been measured.
+  - **The bootstrap** calls `api.observability.configure_sentry`, the lifespan's wrapper, instead of
+    `sentry_sdk.init`, so the CLI and the service pass the same options on either major. Its release becomes
+    `juniper-cascor@<version>`, the service's; it passed none before. Without the `[observability]` extra it still
+    warns and skips (CFG-02), and a pool worker's re-import still skips it (#568).
+  - **The locks** stay as #785 left them. Regenerated with `lockfile-update.yml`'s own commands (uv 0.11.8, Python
+    3.14) under the new floors, both come out byte-identical to #785's, which already pin observability 0.4.4 and
+    sentry-sdk 3.0.2. sentry-sdk 3.0.2 (PyPI, 2026-11-30 08:53Z) differs from 3.0.1 in its version string, one
+    `await` in the Google GenAI integration and one comment.
+  - **The tests.**
+    - `src/tests/unit/test_sentry_real_init.py` (new) runs each site on the real SDK, in a child interpreter: the
+      service (`create_app` and its lifespan) and the CLI (`import main` with a DSN set). It checks the client each
+      one left: active, the DSN, the service's release, the traces rate and both profiling options.
+    - Measured before the port: on the pair `main` pinned until #785 (0.4.2 with 3.0.0) both cases fail with
+      `send_default_pii`. With 0.4.4, as `main` pins now, the service case fails for want of the profiling options;
+      the CLI case fails with `send_default_pii` on 3.x and on the missing release on 2.x.
+    - After it, both cases pass on 0.4.4 with sentry-sdk 2.35.0, 2.58.0, 2.77.0, 3.0.0, 3.0.1 and 3.0.2. They fail
+      on 0.4.4 with 2.34.1 (`enable_logs`), and on 0.4.3 and 0.4.2 (the profiling arguments).
+    - `test_main_sentry_no_local_variables.py` checks the new structure from the AST: the bootstrap and the
+      lifespan call the wrapper, no module under `src/` calls `sentry_sdk.init`, and only the wrapper uses
+      juniper-observability's `configure_sentry`. Its `_turns_local_variables_off` helper is gone (an
+      `Allow-Symbol-Loss` trailer waives it).
+    - `test_api_observability.py` checks the options the wrapper passes, and `test_cfg_02_sentry_sdk_optional.py`'s
+      docstring states the new floor.
 
 ## [0.14.0] - 2026-11-15
 

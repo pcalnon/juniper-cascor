@@ -59,8 +59,9 @@ dependencies = [
     # at ``src/main.py`` lazy-imports the SDK only when
     # ``JUNIPER_CASCOR_SENTRY_DSN`` (or the deprecated ``SENTRY_SDK_DSN``)
     # is set, with try/except ImportError so non-observability installs
-    # don't crash. The shared ``juniper_observability.configure_sentry``
-    # (called from ``src/api/app.py``) already imports sentry_sdk lazily
+    # don't crash. Both init sites, that bootstrap and ``src/api/app.py``'s
+    # lifespan, call the shared ``juniper_observability.configure_sentry``
+    # through ``src/api/observability.py``; it imports sentry_sdk lazily
     # inside the function and is a no-op when DSN is empty.
     "python-dotenv>=1.0.0",
     # METRICS-MON R2.1.4 / seed-06: shared observability primitives
@@ -84,7 +85,14 @@ dependencies = [
     # scrubs transactions as well as error events, redacts the parsed
     # cookies, and filters Sec-WebSocket-Protocol, X-CSRF-Token,
     # X-XSRF-Token and Proxy-Authorization. The locks moved in #748.
-    "juniper-observability>=0.4.2",
+    # 0.4.3 (PyPI, 2026-11-27) makes ``configure_sentry`` work on
+    # sentry-sdk 3.x as well as 2.x: 3.0.0 removed ``send_default_pii``
+    # and three more init options, so 0.4.2 raises ``TypeError`` there at
+    # startup when a DSN is set, and both locks resolve 3.x. 0.4.4 (PyPI,
+    # 2026-11-30) adds ``configure_sentry``'s two profiling arguments,
+    # which src/api/observability.py passes for both of cascor's init
+    # sites (R15 of juniper-ml's R-OBS-SC-2 follow-ups).
+    "juniper-observability>=0.4.4",
     # METRICS-MON R2.2.2 / seed-05: WebSocket frame schemas (envelope
     # Pydantic models for /ws/training and /ws/control + WorkerMessageType
     # StrEnum + BinaryFrame numpy codec for /ws/v1/workers). The cascor
@@ -144,11 +152,14 @@ api = [
 observability = [
     "prometheus-client>=0.20.0",
     # CFG-02 (v7 roadmap §13524): moved here from [project] dependencies.
-    # Bare ``sentry-sdk>=2.0.0`` (no [fastapi] extra) matches the canopy
-    # precedent. The shared ``juniper-observability[sentry]`` extra pins
-    # ``sentry-sdk[fastapi]>=2.0.0``; aligning with that floor is a
-    # deferred follow-up — CFG-02 is scoped strictly to moving the dep.
-    "sentry-sdk>=2.0.0",
+    # Bare ``sentry-sdk`` (no [fastapi] extra) matches the canopy
+    # precedent; sentry-sdk 3.x has no ``fastapi`` extra. The range is the
+    # one juniper-observability's ``configure_sentry`` supports, as its own
+    # ``[sentry]`` extra states it from 0.4.3: below 2.35.0 it raises
+    # ``TypeError: Unknown option 'enable_logs'`` at startup when a DSN is
+    # set, and no 4.x has been measured (R15 of juniper-ml's R-OBS-SC-2
+    # follow-ups).
+    "sentry-sdk>=2.35.0,<4",
 ]
 test = [
     "pytest>=6.0",

@@ -14,7 +14,8 @@ What stays in this module:
 - :func:`configure_logging` — wraps the shared formatter with cascor's
   :class:`RotatingFileHandler` for on-disk persistence.
 - :func:`configure_sentry` — thin wrapper that delegates to the shared
-  implementation while pinning cascor's ``traces_sample_rate``.
+  implementation while pinning cascor's ``traces_sample_rate`` and its
+  profiling options. Both of cascor's Sentry init sites call it.
 - The service-specific training and WebSocket Prometheus metrics
   (:func:`record_training_epoch`, :func:`set_training_loss`, the
   ``ws_*`` helpers, and the lazy-init dicts that back them).
@@ -31,14 +32,16 @@ import os
 import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Literal
 
 # Cross-service primitives — re-exported from juniper-observability.
 from juniper_observability import DEFAULT_LOG_FORMAT_PLAIN, DEFAULT_SENTRY_TRACES_SAMPLE_RATE, LOG_FORMAT_JSON, METRICS_DEFAULT_TRUSTED_IPS, UNMATCHED_ENDPOINT_LABEL, JuniperJsonFormatter, MetricsAuthMiddleware, PrometheusMiddleware, RequestIdMiddleware, TrustedNetwork  # noqa: F401 — re-exported for backwards compat
 from juniper_observability import configure_sentry as _shared_configure_sentry
 from juniper_observability import get_prometheus_app, normalize_client_ip, parse_trusted_networks, request_id_var, set_build_info  # noqa: F401 — re-exported for backwards compat
 
-# Re-export the SEC-15 hook so ``main.py``'s direct sentry_sdk.init still
-# resolves it through the historical import path.
+# Re-export the SEC-15 hook through its historical import path, which the
+# SEC-15 tests import. ``main.py`` passed it to its own ``sentry_sdk.init``
+# until R15 routed the bootstrap through :func:`configure_sentry`.
 from juniper_observability.sentry import _strip_sensitive_headers  # noqa: F401 — re-exported for backwards compat
 
 from cascor_constants.constants_logging.constants_logging import _LOGGER_LOG_FILE_BACKUP_COUNT, _LOGGER_LOG_FILE_MAX_BYTES, _LOGGER_SENTRY_TRACES_SAMPLE_RATE
@@ -119,6 +122,15 @@ def configure_logging(log_level: str, log_format: str, service_name: str = _SERV
     root.addHandler(file_handler)
 
 
+# Cascor's profiling options (juniper-observability 0.4.4; R15 of juniper-ml's
+# R-OBS-SC-2 follow-ups): every profiling session is sampled, and the profiler
+# runs on every thread while a sampled trace runs. They are the values
+# ``src/main.py``'s bootstrap passed to its own ``sentry_sdk.init`` before R15,
+# which the service, whose only init is the lifespan's, never had.
+_SENTRY_PROFILE_SESSION_SAMPLE_RATE: float = 1.0
+_SENTRY_PROFILE_LIFECYCLE: Literal["trace"] = "trace"
+
+
 def configure_sentry(dsn: str | None, service_name: str, version: str) -> None:
     """Initialize Sentry via the shared :func:`juniper_observability.configure_sentry`.
 
@@ -126,6 +138,24 @@ def configure_sentry(dsn: str | None, service_name: str, version: str) -> None:
     (1.0 — full trace sampling for the research workload) rather than the
     shared lib's default (0.1). ``send_pii`` stays at the secure default
     (False); the shared ``before_send`` hook still scrubs sensitive headers.
+
+    It also turns on continuous profiling: ``profile_session_sample_rate=1.0``
+    with ``profile_lifecycle="trace"`` profiles every thread while a sampled
+    trace runs (on sentry-sdk 2.x a transaction, on 3.x a root span). A
+    profile chunk carries code locations and thread names, but no frame
+    locals, request data or source context, and no hook sees it
+    (juniper-observability 0.4.4's measurement).
+
+    Both of cascor's init sites call this function: the service's lifespan
+    (``src/api/app.py``) and the direct CLI's bootstrap (``src/main.py``).
+    The SDK keeps one continuous profiler per process, and a later
+    ``sentry_sdk.init`` can turn profiling off or leave an earlier init's
+    profiler running, depending on the sentry-sdk release (2.38.0 changed
+    it) and that init's options. A process that initializes more than once
+    must therefore pass the same profiling options each time, and one
+    function for every site does. ``test_main_sentry_no_local_variables.py``
+    checks that no other module calls ``sentry_sdk.init`` or the shared
+    function.
 
     Args:
         dsn: Sentry DSN URL. Pass None or empty string to skip initialization.
@@ -137,6 +167,8 @@ def configure_sentry(dsn: str | None, service_name: str, version: str) -> None:
         service_name,
         version,
         traces_sample_rate=_LOGGER_SENTRY_TRACES_SAMPLE_RATE,
+        profile_session_sample_rate=_SENTRY_PROFILE_SESSION_SAMPLE_RATE,
+        profile_lifecycle=_SENTRY_PROFILE_LIFECYCLE,
     )
 
 

@@ -56,8 +56,10 @@ def test_sentry_sdk_not_in_core_dependencies():
 def test_sentry_sdk_in_observability_extra():
     """``sentry-sdk`` must be declared in the ``[observability]`` extra.
 
-    The floor (``>=2.0.0``) matches the pre-move floor; bumping is out
-    of CFG-02's scope.
+    CFG-02 kept the pre-move floor (``>=2.0.0``). R15 of juniper-ml's
+    R-OBS-SC-2 follow-ups moved it to ``>=2.35.0,<4``, the range
+    juniper-observability's ``configure_sentry`` supports; this test
+    checks only that the extra declares it.
     """
     data = _load_pyproject()
     observability = data["project"]["optional-dependencies"]["observability"]

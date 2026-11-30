@@ -202,6 +202,19 @@ def _resolve_sentry_dsn() -> str | None:
     return prefixed
 
 
+def _cascor_version() -> str:
+    """The installed juniper-cascor version, read as ``src/api/app.py`` reads it (BUG-CC-04).
+
+    The bootstrap's Sentry release is ``juniper-cascor@<version>``, the service's.
+    """
+    import importlib.metadata
+
+    try:
+        return importlib.metadata.version("juniper-cascor")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.0.0-dev"
+
+
 if not _MP_CHILD_REIMPORT:
     load_dotenv()
 # Issue #568/#570: in a worker child re-import the DSN resolves to None, so the whole
@@ -218,35 +231,26 @@ if _sentry_dsn:
     try:
         import sentry_sdk
     except ImportError:
+        sentry_sdk = None
+    if sentry_sdk is None:
         print(
             "[juniper-cascor] CFG-02 WARNING: JUNIPER_CASCOR_SENTRY_DSN (or legacy SENTRY_SDK_DSN) is set but the ``sentry-sdk`` package is not installed. Bootstrap-time Sentry init skipped. Install with ``pip install juniper-cascor[observability]`` (or ``pip install sentry-sdk``) to enable error reporting.",
             file=sys.stderr,
         )
     else:
-        # Match configure_sentry()'s behavior at the application-bootstrap
-        # site as well: default PII off (SEC-15) and scrub any residual
-        # sensitive headers via before_send.
-        from api.observability import _strip_sensitive_headers as _sentry_strip_sensitive_headers
+        # R15 (juniper-ml's R-OBS-SC-2 follow-ups): the bootstrap goes through the
+        # service's wrapper, so the CLI passes the options the service passes, on
+        # either sentry-sdk major: no default PII and the SEC-15 header scrubbing,
+        # no frame locals (juniper-canopy#683), cascor's traces rate and its
+        # profiling options. This site's own ``sentry_sdk.init`` passed
+        # ``send_default_pii``, ``include_local_variables`` and ``enable_logs``,
+        # which sentry-sdk 3.0.0 removed, so on 3.x, which both locks pinned, the
+        # CLI raised ``TypeError`` at import when a DSN was set. The import above
+        # only checks that the [observability] extra is installed; the wrapper
+        # imports the SDK itself.
+        from api.observability import configure_sentry as _configure_sentry
 
-        sentry_sdk.init(
-            dsn=_sentry_dsn,
-            # SEC-15: do not upload default PII (request headers, IP addresses,
-            # user identifiers). The before_send hook strips any sensitive
-            # headers that other integrations may still attach to events.
-            send_default_pii=False,
-            # Never snapshot frame locals into events (SDK default: on). A local can
-            # hold a secret under any name, which the SDK's name-based scrubber cannot
-            # catch: juniper-canopy#683's validation (2026-09-24) found an error event
-            # carrying the API-key loop's ``candidate`` -- the real configured key.
-            # The service path goes through juniper-observability's configure_sentry
-            # instead, which carries the same setting from its next release.
-            include_local_variables=False,
-            enable_logs=True,
-            traces_sample_rate=1.0,
-            profile_session_sample_rate=1.0,
-            profile_lifecycle="trace",
-            before_send=_sentry_strip_sensitive_headers,
-        )
+        _configure_sentry(_sentry_dsn, "juniper-cascor", _cascor_version())
 # app = FastAPI()
 
 
