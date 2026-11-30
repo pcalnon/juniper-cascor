@@ -407,12 +407,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sentry-sdk>=2.35.0,<4`, the CLI's bootstrap through the service's wrapper, and a test that runs both on the real
   SDK** (R15 of juniper-ml's R-OBS-SC-2 follow-ups,
   `notes/JUNIPER_2026-11-23_JUNIPER-ECOSYSTEM_R-OBS-SC-2-FOLLOW-UPS-REMAINING-TASKS.md`).
-  - **The defect.** Both locks pinned `sentry-sdk==3.0.0` beside `juniper-observability==0.4.2`. Once
-    `JUNIPER_CASCOR_SENTRY_DSN` was set, both init sites raised `TypeError: Unknown option 'send_default_pii'`. The
-    service's lifespan did, because 0.4.2's `configure_sentry` passes that option and three more that sentry-sdk
-    3.0.0 removed. So did the CLI's bootstrap in `src/main.py`, whose own `sentry_sdk.init` passed three of them. An
-    image built from `main` (it installs `requirements-cpu.lock`) therefore did not start with a DSN set. No
-    deployment sets one, so nothing failed in service.
+  - **The defect.** Until #785 (2026-11-30 15:31Z), both locks pinned `sentry-sdk==3.0.0` beside
+    `juniper-observability==0.4.2`. Once `JUNIPER_CASCOR_SENTRY_DSN` was set, both init sites raised
+    `TypeError: Unknown option 'send_default_pii'`. The service's lifespan did, because 0.4.2's `configure_sentry`
+    passes that option and three more that sentry-sdk 3.0.0 removed. So did the CLI's bootstrap in `src/main.py`,
+    whose own `sentry_sdk.init` passed three of them. An image built from `main` (it installs
+    `requirements-cpu.lock`) therefore did not start with a DSN set. #785's lock regeneration moved both locks to
+    observability 0.4.4 and sentry-sdk 3.0.2, which mended the service but not the CLI, and the floors still
+    admitted 0.4.2. No deployment sets a DSN, so nothing failed in service.
   - **The floors.** `juniper-observability>=0.4.4` (was `>=0.4.2`): 0.4.3 (PyPI, 2026-11-27) passes 3.x's options on
     3.x and 0.4.2's on 2.x, and 0.4.4 (PyPI, 2026-11-30) adds the two profiling arguments the wrapper now passes.
     `sentry-sdk>=2.35.0,<4` (was `>=2.0.0`): below 2.35.0, `configure_sentry` raises
@@ -421,19 +423,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `sentry_sdk.init`, so the CLI and the service pass the same options on either major. Its release becomes
     `juniper-cascor@<version>`, the service's; it passed none before. Without the `[observability]` extra it still
     warns and skips (CFG-02), and a pool worker's re-import still skips it (#568).
-  - **The locks**, regenerated with `lockfile-update.yml`'s own commands (uv 0.11.8, Python 3.14), move
-    `juniper-observability` 0.4.2 -> 0.4.4 and `sentry-sdk` 3.0.0 -> 3.0.2 in both. Five pins drift with them:
-    `cachetools` 8.0.2 -> 8.0.4, `filelock` 4.3.0 -> 4.3.2, `fonttools` 4.68.0 -> 4.69.1, `packaging` 26.3 -> 26.4
-    and `uvicorn` 0.54.0 -> 0.55.0. The CPU lock keeps `torch==2.14.0+cpu` and its header. sentry-sdk 3.0.2
-    (PyPI, 2026-11-30 08:53Z) differs from 3.0.1 in its version string, one `await` in the Google GenAI
-    integration and one comment.
+  - **The locks** stay as #785 left them. Regenerated with `lockfile-update.yml`'s own commands (uv 0.11.8, Python
+    3.14) under the new floors, both come out byte-identical to #785's, which already pin observability 0.4.4 and
+    sentry-sdk 3.0.2. sentry-sdk 3.0.2 (PyPI, 2026-11-30 08:53Z) differs from 3.0.1 in its version string, one
+    `await` in the Google GenAI integration and one comment.
   - **The tests.**
     - `src/tests/unit/test_sentry_real_init.py` (new) runs each site on the real SDK, in a child interpreter: the
       service (`create_app` and its lifespan) and the CLI (`import main` with a DSN set). It checks the client each
       one left: active, the DSN, the service's release, the traces rate and both profiling options.
-    - Measured before the port: on `main`'s pair (0.4.2 with 3.0.0) both cases fail with `send_default_pii`. With
-      0.4.4, the service case fails for want of the profiling options; the CLI case fails with `send_default_pii`
-      on 3.x and on the missing release on 2.x.
+    - Measured before the port: on the pair `main` pinned until #785 (0.4.2 with 3.0.0) both cases fail with
+      `send_default_pii`. With 0.4.4, as `main` pins now, the service case fails for want of the profiling options;
+      the CLI case fails with `send_default_pii` on 3.x and on the missing release on 2.x.
     - After it, both cases pass on 0.4.4 with sentry-sdk 2.35.0, 2.58.0, 2.77.0, 3.0.0, 3.0.1 and 3.0.2. They fail
       on 0.4.4 with 2.34.1 (`enable_logs`), and on 0.4.3 and 0.4.2 (the profiling arguments).
     - `test_main_sentry_no_local_variables.py` checks the new structure from the AST: the bootstrap and the
