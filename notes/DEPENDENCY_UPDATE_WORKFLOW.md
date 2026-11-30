@@ -1,14 +1,14 @@
 # Dependency Update Workflow — juniper-cascor
 
-**Last Updated:** 2026-10-08
-**Version:** 1.1.2
+**Last Updated:** 2026-11-30
+**Version:** 1.2.0
 **Status:** Current
 
 ---
 
 ## Overview
 
-This document describes how dependency updates flow through juniper-cascor, from Dependabot PR to merged locks. `pyproject.toml` uses `>=` ranges. `requirements.lock` pins the GPU/dev resolution. `requirements-cpu.lock` is that lock minus the CUDA stack and is what the service image installs. Torch itself stays out of both files; the image pin is `ARG TORCH_VERSION` in the `Dockerfile`.
+This document describes how dependency updates flow through juniper-cascor, from Dependabot PR to merged locks. `pyproject.toml` uses `>=` ranges. `requirements.lock` pins the GPU/dev resolution. `requirements-cpu.lock` is that lock minus the CUDA stack and is what the service image installs. Torch itself stays out of both files; the image pin is `ARG TORCH_VERSION` in the `Dockerfile`, and both locks are resolved at that torch (since 2026-11-30; see [Regenerating both locks](#regenerating-both-locks)).
 
 Primary workflow: `.github/workflows/lockfile-update.yml`  
 Enforcement gate: `lockfile-check` ("Lockfile Freshness") in `.github/workflows/ci.yml`
@@ -57,16 +57,19 @@ When you manually edit dependency ranges in `pyproject.toml`, regenerate **both*
 
 Same-repo PRs that touch `pyproject.toml` also trigger `lockfile-update.yml` (subject to the PAT gate). Prefer committing a fresh pair with the pyproject change so CI is green even if the auto-regen arm no-ops. Sign the commit; an unsigned commit anywhere on the branch blocks merge.
 
-Verify freshness the way `ci.yml` does (constraint mode, pin lines only):
+Verify freshness the way `ci.yml` does (constraint mode with torch held at the Dockerfile's pin, pin lines only):
 
 ```bash
 # From the repo root. Scratch goes in the gitignored tmp/, never /tmp; it persists there, so clear
 # the old output first (uv reads an existing -o file as pin preferences).
+mkdir -p tmp
+echo "torch==$(sed -n 's/^ARG TORCH_VERSION=//p' Dockerfile)" > tmp/torch-constraint
 rm -f tmp/check.lock
 uv pip compile pyproject.toml \
   --extra ml --extra api --extra observability --extra juniper-data \
   --index-strategy unsafe-best-match --no-emit-package torch \
   --constraint requirements.lock \
+  --constraint tmp/torch-constraint \
   -o tmp/check.lock
 diff <(grep '^[^[:space:]#]' requirements.lock | sort) \
      <(grep '^[^[:space:]#]' tmp/check.lock | sort)
@@ -78,8 +81,11 @@ Source of truth: `.github/workflows/lockfile-update.yml` (the two compile steps)
 
 ```bash
 # Run from the repo root. Scratch files go in the repo's gitignored tmp/, never /tmp.
-# GPU / dev lock. A fresh -o path is required: uv treats an existing -o file
+# GPU / dev lock, resolved at the torch the image ships (the Dockerfile's ARG
+# TORCH_VERSION). A fresh -o path is required: uv treats an existing -o file
 # as extra constraints and keeps the old pins (workflow comment on the CPU step).
+mkdir -p tmp
+echo "torch==$(sed -n 's/^ARG TORCH_VERSION=//p' Dockerfile)" > tmp/torch-constraint
 uv pip compile pyproject.toml \
   --extra ml \
   --extra api \
@@ -87,6 +93,7 @@ uv pip compile pyproject.toml \
   --extra juniper-data \
   --index-strategy unsafe-best-match \
   --no-emit-package torch \
+  --constraint tmp/torch-constraint \
   -o tmp/requirements.lock.check
 mv tmp/requirements.lock.check requirements.lock
 
@@ -121,6 +128,7 @@ cat tmp/cpu-lock-header tmp/cpu-lock-body > requirements-cpu.lock
 | `--extra ml` / `api` / `observability` / `juniper-data` | The four extras both locks and the image freshness check include |
 | `--index-strategy unsafe-best-match` | Allow the PyTorch index alongside PyPI |
 | `--no-emit-package torch` | Leave torch out of both locks. The image installs it from `ARG TORCH_VERSION` |
+| `--constraint tmp/torch-constraint` (GPU step) | `torch==${TORCH_VERSION}`, so the GPU lock takes the CUDA stack of the torch the image ships, not of PyPI's newest torch. The path is repo-relative because uv writes it into the lock's header |
 | Fresh `-o tmp/requirements.lock.check` | Resolve current versions that satisfy `pyproject.toml`. An existing `requirements.lock` as `-o` freezes the previous pins |
 | `--constraint requirements.lock` (CPU step only) | Shared pins stay identical to the GPU lock |
 | `--override tmp/torch-cpu-override` | `torch==${TORCH_VERSION}+cpu` so the CPU index resolves the CPU wheel |
@@ -137,18 +145,20 @@ cat tmp/cpu-lock-header tmp/cpu-lock-body > requirements-cpu.lock
 
 `conf/conda_environment_ci.yaml` is a third freeze (on `main`: `filelock==3.29.0`, `websockets==16.0`). This job does not update it.
 
-**Image torch pin.** Bump `ARG TORCH_VERSION` in the `Dockerfile` and the `torch==X.Y.Z+cpu` line in the CPU lock header together, then re-run the recipe. The regen step exits 1 when they differ (`src/tests/unit/test_dockerfile_cpu_torch_pin.py` pins the same pair). A torch line in a conf freeze does not move the image.
+**Image torch pin.** Bump `ARG TORCH_VERSION` in the `Dockerfile` and the `torch==X.Y.Z+cpu` line in the CPU lock header together, then re-run the recipe for **both** locks. The CPU regen step exits 1 when they differ (`src/tests/unit/test_dockerfile_cpu_torch_pin.py` pins the same pair). A torch line in a conf freeze does not move the image.
 
-**Lockfile Freshness model:** CI recompiles with `--constraint requirements.lock` and diffs resolved `pkg==version` pin lines. It does **not** fail merely because newer versions exist on PyPI — only when `pyproject.toml` drifted past what the lock can satisfy.
+The GPU lock follows the same pin. Until 2026-11-30 its regen resolved torch unpinned, so it took the CUDA stack of PyPI's newest torch: [#744](https://github.com/pcalnon/juniper-cascor/pull/744)'s regen commit (2026-11-03) gave it torch 2.15.0's stack (`cuda-toolkit` 13.2.2, `triton` 3.9.0) under `ARG TORCH_VERSION=2.14.0`, and no check noticed. Both the regen step and the freshness gate now write `torch==${TORCH_VERSION}` to `tmp/torch-constraint` and pass it as `--constraint`, a port of juniper-cascor-worker#240. A pull request that moves `ARG TORCH_VERSION` alone fails Lockfile Freshness whenever the new torch's dependencies differ from the lock's, until both locks are regenerated. `src/tests/unit/test_cuda_lock_follows_dockerfile_torch.py` runs both steps against a stub `uv`.
+
+**Lockfile Freshness model:** CI recompiles with `--constraint requirements.lock` and `--constraint tmp/torch-constraint` (the Dockerfile's torch) and diffs resolved `pkg==version` pin lines. It does **not** fail merely because newer versions exist on PyPI — only when `pyproject.toml` drifted past what the lock can satisfy, or when the lock holds another torch's dependencies. That second case usually fails at the compile, not at the diff: the lock's CUDA pins contradict the torch constraint, and uv reports `No solution found`.
 
 **What CI checks afterwards.**
 
 | Gate | What it compares | What still passes while files disagree |
 |------|------------------|----------------------------------------|
-| Lockfile Freshness (`ci.yml`) | `requirements.lock` pin lines vs a `--constraint requirements.lock` recompile | Newer PyPI releases. `requirements-cpu.lock` versions. Conf freezes |
+| Lockfile Freshness (`ci.yml`) | `requirements.lock` pin lines vs a `--constraint requirements.lock` recompile at the Dockerfile's torch | Newer PyPI releases. `requirements-cpu.lock` versions. Conf freezes |
 | CPU name check (same job) | Every image dependency name from `pyproject.toml` (torch omitted) is present in `requirements-cpu.lock` | Version skew between the two locks. Conf freezes |
 
-The freshness error string names only `uv pip compile ... --upgrade -o requirements.lock`. That refreshes the GPU lock when `--upgrade` is honored, and it leaves `requirements-cpu.lock` on the previous resolution. The paired recipe above is the one the workflow runs.
+The freshness error string gives the GPU half of the recipe above, with the Dockerfile's torch filled in, and says to re-derive `requirements-cpu.lock` with the recipe in its header. Until 2026-11-30 it named only `uv pip compile ... --upgrade -o requirements.lock`, which resolved torch unpinned and left `requirements-cpu.lock` on the previous resolution.
 
 ## Troubleshooting
 

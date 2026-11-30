@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir --upgrade pip wheel setuptools
 # src/tests/unit/test_dockerfile_cpu_torch_pin.py fails otherwise, and
 # util/check_image_cpu_only.py asserts the built image inside publish-image.yml.
 # ``requirements.lock`` (full NVIDIA stack) remains the lock for GPU dev installs.
-ARG TORCH_VERSION=2.14.0
+ARG TORCH_VERSION=2.15.0
 ARG TORCH_CPU_INDEX=https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir "torch==${TORCH_VERSION}+cpu" --index-url "${TORCH_CPU_INDEX}"
 

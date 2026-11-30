@@ -3,7 +3,7 @@
 **Project**: Juniper Cascor  
 **Workflow Files**: `.github/workflows/ci.yml`, `codeql.yml`, `security-scan.yml`, `claude.yml`, `golden-regression.yml`, `conformance.yml`, `ci-protocol.yml`, `ci-cascor-model.yml`, `lockfile-update.yml`, `publish.yml`, `publish-protocol.yml`, `publish-cascor-model.yml`
 
-**Last Updated**: 2026-11-24
+**Last Updated**: 2026-11-30
 
 ---
 
@@ -595,19 +595,23 @@ Register the same PAT under **Settings → Secrets → Dependabot** to restore D
 Regen (`.github/workflows/lockfile-update.yml`) compiles `pyproject.toml` to a fresh path, moves that file onto `requirements.lock`, then derives `requirements-cpu.lock` with `--constraint requirements.lock`.
 The fresh path is the upgrade: uv treats an existing `-o requirements.lock` as extra constraints and keeps the old pins.
 `--no-emit-package torch` leaves torch out of both locks.
+The GPU step reads `ARG TORCH_VERSION` from the Dockerfile and passes `torch==${TORCH_VERSION}` as `--constraint tmp/torch-constraint`, so the GPU lock takes the CUDA stack of the torch the image ships, not of PyPI's newest torch (a port of juniper-cascor-worker#240, 2026-11-30). The path is repo-relative because uv writes it into the lock's header.
 The CPU step refuses when `ARG TORCH_VERSION` disagrees with the CPU lock header, and it splices that header back after uv overwrites it.
 One `createCommitOnBranch` commit carries both files.
 
 ```bash
 # Locally, from the repo root: the fresh path lives in the gitignored tmp/, never /tmp.
+mkdir -p tmp
+echo "torch==$(sed -n 's/^ARG TORCH_VERSION=//p' Dockerfile)" > tmp/torch-constraint
 uv pip compile pyproject.toml \
   --extra ml --extra api --extra observability --extra juniper-data \
   --index-strategy unsafe-best-match --no-emit-package torch \
+  --constraint tmp/torch-constraint \
   -o tmp/requirements.lock.check
 mv tmp/requirements.lock.check requirements.lock
 ```
 
-Freshness (`ci.yml` `lockfile-check`) recompiles with `--constraint requirements.lock` and diffs `pkg==version` pin lines (ignores uv header / `-c` annotations). Newer PyPI versions alone do not fail that gate. The CPU half of the same job checks that every image dependency **name** is present in `requirements-cpu.lock`. It does not compare versions to `requirements.lock`, and neither half reads the conf freezes.
+Freshness (`ci.yml` `lockfile-check`) recompiles with `--constraint requirements.lock` and `--constraint tmp/torch-constraint` (the Dockerfile's torch), and diffs `pkg==version` pin lines (ignores uv header / `-c` annotations). Newer PyPI versions alone do not fail that gate. A lock resolved for another torch does: its CUDA pins contradict the torch constraint, so uv finds no solution. Until 2026-11-30 the gate resolved torch unpinned and passed such a lock; [#744](https://github.com/pcalnon/juniper-cascor/pull/744)'s regen had given `requirements.lock` torch 2.15.0's stack under `ARG TORCH_VERSION=2.14.0`. The CPU half of the same job checks that every image dependency **name** is present in `requirements-cpu.lock`. It does not compare versions to `requirements.lock`, and neither half reads the conf freezes.
 
 The skip commit can therefore move transitive pins past the conf lines Dependabot just wrote, in the same PR.
 On [#701](https://github.com/pcalnon/juniper-cascor/pull/701), conf freezes landed `filelock==4.0.9` while both locks resolved `4.0.11`, and `websockets` stayed `17.1` in the conf freezes while both locks moved to `17.2`.
@@ -635,7 +639,8 @@ Full recipe and the three-row table: [Regenerating both locks](../../notes/DEPEN
 | Package CI did not run | Path filter missed the change | Edit under `juniper-cascor-protocol/` or `juniper-cascor-model/`, or use `workflow_dispatch` |
 | Lockfile Freshness red on Dependabot PR | PAT gate green no-op (Dependabot secret store) | Register `CROSS_REPO_DISPATCH_TOKEN` under Dependabot secrets, or commit a signed regen of both locks |
 | Lock moved a package Dependabot's table omitted | Regen re-resolves `pyproject.toml` onto a fresh file; conf freezes are a separate edit | Expected on a PAT-enabled run. Align conf freezes when they must match; conda yaml is a third freeze |
-| Conf `torch` pin moved; image still on the old version | Torch is omitted from both locks. Image pin is `ARG TORCH_VERSION` plus the CPU lock header | Bump the Dockerfile ARG and the header together, then re-derive `requirements-cpu.lock` |
+| Conf `torch` pin moved; image still on the old version | Torch is omitted from both locks. Image pin is `ARG TORCH_VERSION` plus the CPU lock header | Bump the Dockerfile ARG and the header together, then regenerate `requirements.lock` and re-derive `requirements-cpu.lock` |
+| Lockfile Freshness: `does not resolve with torch==X.Y.Z` / `No solution found` | `requirements.lock` holds another torch's CUDA stack than the Dockerfile's `ARG TORCH_VERSION` (a regen before 2026-11-30, or an ARG bump without a regen) | Regenerate both locks with the recipe the error prints |
 | CodeQL missing on a `develop` PR | `pull_request` filter is `main` only | Push the branch to `develop`, retarget the PR at `main`, or wait for the Monday cron on `main`/`develop` |
 | CodeQL action pins drifted across files | Partial merge of a `codeql-action` group PR | Keep `init` / `autobuild` / `analyze` / `ci.yml` `upload-sarif` on the same SHA |
 | Bandit findings missing from the Security tab | The `upload-sarif` step failed. It is `continue-on-error` on a push or dispatch, so **Security Scans** stayed green; on a PR it fails the job, since the required `Bandit` context would otherwise never post | Read the upload step log. The blocking Bandit step still judged the findings |
