@@ -3,7 +3,7 @@
 **Project**: juniper-cascor — Cascade Correlation Neural Network backend
 **Author**: Paul Calnon
 **License**: MIT License
-**Last Updated**: 2026-11-16
+**Last Updated**: 2026-12-03
 
 Reference material relocated **verbatim** out of `AGENTS.md` under the shared-session-memory plan
 (juniper-ml plan §P5 step e, Tier A). `AGENTS.md` is loaded into every session; this file is read on
@@ -27,6 +27,7 @@ See also [`docs/INDEX.md`](INDEX.md), the documentation index for this repositor
 - [Constants Configuration Reference](#constants-configuration-reference)
 - [Documentation Files Reference](#documentation-files-reference)
 - [Key Dependencies Reference](#key-dependencies-reference)
+- [Running Tests Locally](#running-tests-locally)
 - [Further Reading](#further-reading)
 
 ---
@@ -593,10 +594,96 @@ Relocated verbatim from `AGENTS.md` (P3 of the shared-session-memory plan) so it
 | `responses>=0.23.0` | HTTP mocking |
 | `dill>=0.3.6` | Extended pickling |
 | `psutil>=5.9.0` | System metrics for benchmarks |
+| `juniper-ci-tools>=0.10.1,<0.12.0` | The engine of `util/run_tests.py` (see [Running Tests Locally](#running-tests-locally)) |
 
 ### All Extras (`pip install juniper-cascor[all]`)
 
 Installs: `ml`, `api`, `observability`, `test`, `juniper-data`
+
+---
+
+---
+
+## Running Tests Locally
+
+Written for `util/run_tests.py` (2026-11-30); not relocated from `AGENTS.md`.
+
+`util/run_tests.py` runs any subset of this repo's tests with the commands CI runs. It reads them from the workflows on every run, so it cannot drift from CI. It installs nothing, torch included: install the `[all]` extra (`pip install -e ".[all]"`) into the environment you run it with, as CI's jobs that run `src/tests` do. Its `[test]` part carries `juniper-ci-tools>=0.10.1,<0.12.0`, the runner's engine; without it, or with an engine outside that range, the script prints the `pip install` that adds it and exits `3`.
+
+```bash
+python3 util/run_tests.py                       # what a pull request gates on: the seven lanes of `all`
+python3 util/run_tests.py unit                  # the unit tests, then the coverage floor
+python3 util/run_tests.py accuracy -- -x -vv    # src/tests/unit/test_accuracy.py alone (floor off); after -- goes to pytest
+python3 util/run_tests.py golden-regression -k trajectory    # one golden test: by its lane and -k, not by its file
+python3 util/run_tests.py --timeout 0 long-running-tests performance-smoke    # two nightly lanes, without the 15-minute step limit
+python3 util/run_tests.py --changed             # the lanes and test files the branch touches (vs origin/main)
+python3 util/run_tests.py --failed              # the failures of the last run, again
+python3 util/run_tests.py --help                # every selector, option and exit code
+```
+
+**Lanes.** Each lane is a workflow job that runs pytest, named by its job id. The two package workflows' jobs are both named `test`, so their lanes are named by the workflow, and form the `packages` group.
+
+| Selector | What it runs |
+|---|---|
+| `unit-tests` (`unit`) | `ci.yml`'s unit tests: `-m "unit and not slow"` on `src/tests/unit` with coverage, then `coverage report --fail-under=${COVERAGE_FAIL_UNDER}` (80, from the workflow's `env:`). `src/tests/unit` names it too |
+| `quick-integration-tests` (`quick-integration`) | `ci.yml`'s `--integration -m "integration and not slow"` run on `src/tests/integration`, with `--timeout=60 --maxfail=2`. `src/tests/integration` names it too |
+| `integration-tests` (`integration`) | `ci.yml`'s `Full Integration Tests`: the same tests, with `--timeout=120 --maxfail=3` |
+| `conformance` | `conformance.yml`'s WS-6 gate: `-m conformance --conformance --slow --integration` on `src/tests/conformance`, serial, with the workflow's `env:` (`OMP_NUM_THREADS=1` and the other single-thread variables, `CASCOR_NUM_PROCESSES=1`, `JUNIPER_CASCOR_LOG_LEVEL=ERROR`). `src/tests/conformance` names it too |
+| `golden-regression` | `golden-regression.yml`'s WS-6 gate: `-m golden --golden --slow --integration` on `src/tests/integration`, serial, with the same variables. Its float goldens are calibrated on the Python and torch its `env:` names (3.13 and 2.11.0): the preflight checks the torch pin, and the interpreter is the one `--python` names |
+| `cascor-model` | `ci-cascor-model.yml`'s `test` job: the package's tests in `juniper-cascor-model/` with coverage, then its per-file gate (`juniper-coverage-gap-map --enforce`). It also needs the package's `[full]` extra (`columnar`), which the preflight names when it is missing. `juniper-cascor-model` names it too |
+| `protocol` | `ci-protocol.yml`'s `test` job: the package's tests in `juniper-cascor-protocol/` with `--cov-fail-under=95`, then its per-file gate. `juniper-cascor-protocol` names it too |
+| `security` | optional: the `Security Scans` job's test step, `src/tests/unit/test_gitleaks_pr_scan.py --noconftest` with `GITLEAKS_PARITY_REQUIRED=1`, which makes its skip a failure. Needs the gitleaks binary on `PATH`, or named by `GITLEAKS_BIN`. The job's Gitleaks scan, Bandit and pip-audit are left out: they run no test |
+| `slow-unit-tests` (`slow-unit`), `slow-integration-tests` (`slow-integration`) | optional: `scheduled-tests.yml`'s nightly `-m "unit and slow"` and `-m "integration and slow"` runs. That workflow runs on a schedule or by hand, never on a pull request |
+| `long-running-tests` (`long-running`), `performance-smoke` | optional: the same workflow's `-m long` run over `src/tests` and its untimed `src/tests/performance` smoke. Give them `--timeout 0`: CI allows `long-running-tests` GitHub's 6-hour job limit (each test 600 seconds) and `performance-smoke`'s step 30 minutes (its `timeout-minutes`), while the runner stops every step at 15 minutes, as juniper-ci-tools 0.10.x reads no `timeout-minutes`. In CI each took under 20 seconds on 2026-11-30 |
+| `all` (the default) | `unit-tests`, `quick-integration-tests`, `integration-tests`, `conformance`, `golden-regression`, `cascor-model` and `protocol`: every lane a pull request gates on |
+| `packages` | `cascor-model` and `protocol` |
+| `optional` | `security` and the four nightly lanes; each runs only when named |
+| `unittest` | every suite a workflow runs with `python3 -m unittest`: none today, as every test here is pytest's |
+
+A test file under a gating lane's directory can be named by path, file name or stem (`src/tests/unit/test_accuracy.py`, `test_accuracy.py`, `test_accuracy`, `accuracy`), by a glob (`'*snapshot*'`), or narrowed to a class or test (`src/tests/unit/test_accuracy.py::TestAccuracyShapes`, or `src.tests.unit.test_accuracy.TestAccuracyShapes`). The first lane whose directory holds it then runs it alone, with the coverage gates off. Four lanes run `src/tests/integration`, and the first is `quick-integration-tests`, whose `-m "integration and not slow"` deselects the golden tests (they are marked `slow`): name a golden test by its lane and `-k` (`golden-regression -k trajectory`), not by its file. A test under `src/tests/performance` is named the same way (`performance-smoke -k baseline`), since no gating lane's directory holds it. `tests` is no selector: the repository root's `tests` is a link to `util/run_all_tests.bash`.
+
+**Where a local run differs from CI.**
+
+- `JUNIPER_CASCOR_LOG_DIR` is removed before the engine starts. CI never sets it, but juniper-ml's experiment stacks set it for the service, and six unit tests assert its unset fallback (`src/tests/unit/api/test_q6_log_dir_override.py`'s `TestServiceTierOverride` and `src/tests/unit/api/test_service_launcher.py`'s `TestResolveLogDir`): with it set they fail locally and pass in CI. The engine's `RepoSpec.unset_env`, planned for juniper-ci-tools 0.11.0, will take this over from the script.
+- Nothing is installed. CI's unit and integration jobs install the newest CPU torch first (`pip install torch --index-url https://download.pytorch.org/whl/cpu`; the macOS leg takes PyPI's), and the two WS-6 gates pin theirs, so the preflight warns when the environment holds another torch.
+- One interpreter runs every lane: CI's unit tests run on Python 3.12, 3.13 and 3.14 (and 3.12 on macOS), the WS-6 gates on 3.13, `cascor-model` on 3.12, `protocol` on 3.12 and 3.13, and the rest on 3.14.
+- Three nightly lanes' `Check the lane executed its tests` step (`util/check_junit_executed.py`) is left out: it reads the JUnit report at CI's path, and the runner moves reports to the run directory. So a nightly lane whose every test is skipped passes here and fails in CI. The engine's planned 0.11.0 report map (G7) will keep the step.
+
+**How a lane is read.** A job's steps that run pytest, `coverage report` or a command given `--coverage-json` are its commands. `--list` names every other step as left out, and a left-out step that runs a test is refused instead, so no test is dropped unseen. The runner expands `${{ env.NAME }}`, `$NAME` and `${NAME}` from the workflow's, the job's and the step's `env:` blocks, and runs each step with those variables set. A command it still cannot run without a shell is a usage error that names the step: teach the runner that shape in the same change.
+
+**How it runs.** Every selected job runs (CI stops at the first failure), each step in its own process group with stdin from /dev/null, `-j auto` jobs at a time. A job that fails alongside others is re-run alone, and passes as `RERUN-PASS` if it then passes. Each child gets `PYTHONPATH` set to this checkout (or a package lane's directory), so a lane tests this checkout's code: the preflight refuses a lane whose package would import from somewhere else, and names any missing requirement with the `pip install` that adds it. `TMPDIR` is never the system temp directory, `DISPLAY` and `WAYLAND_DISPLAY` are removed, and the D-Bus session address points nowhere. The coverage data, every `--cov-report` file and the `--junitxml` report go to the run directory, never into the checkout, where CI writes them (`reports/`, and each package's `coverage.json`).
+
+| Option | Effect |
+|---|---|
+| `-k EXPR` | only tests whose name matches (pytest `-k` / unittest `-k`; repeatable). Turns the coverage gates off |
+| `--changed`, `--base REF` | add what the branch touches, against the merge base with `--base` (default `origin/main`): each gating lane whose workflow, installed package, `pyproject.toml` or test directory a changed file is in, else the test files that name a changed file |
+| `--failed`, `--lf` | add the jobs that failed or timed out in the last recorded run of this checkout |
+| `-l`, `--list` | list what the selectors select, the steps left out and why a lane is optional, and exit |
+| `-j N`, `--jobs N` | jobs at once (`auto`: half the CPUs, at most 8). `-j 1` runs them in order |
+| `-x`, `--fail-fast` | start nothing new after the first failure |
+| `--timeout SECONDS` | per step (default 900; `0`: none); the step's process group is killed when it expires |
+| `--no-rerun` | do not re-run a failed job alone |
+| `--no-coverage` | run pytest without coverage and skip the coverage gates |
+| `--python PATH` | the interpreter for every command (default: the one running the script), for example `"$VIRTUAL_ENV/bin/python"` |
+| `-n`, `--dry-run` | print the environment, the preflight and every command; run and write nothing |
+| `--clean-env` | also remove `CLAUDE*`, `JUNIPER_*` and `WTC_*` variables from the children, as on a CI runner |
+| `--tmpdir DIR` | the children's `TMPDIR` (default: the inherited one, else the primary checkout's `tmp/`) |
+| `-s`, `--stream` | show each step's output live (the default when one job is selected) |
+| `-q`, `--quiet` | print only failures and the summary |
+| `--tail N` | lines of a failing step's output to print (default 30) |
+| `--color WHEN` | `auto`, `always` or `never` |
+| `--log-dir DIR` | where run directories go |
+| `--checkout DIR` | the checkout to test (default: the one holding the script) |
+
+Arguments after `--` go to the runner of the selected jobs (`-- -x -vv` for pytest).
+
+**Records.** Each run writes one log per step, `summary.json` (schema 1) and `summary.txt` under the primary checkout's `tmp/run-tests/<checkout name>/<UTC stamp>/`, with a `latest` link, and each lane's coverage data, coverage reports and JUnit XML beside its logs. Nothing is pruned.
+
+**Exit codes.** `0` passed; `1` a job failed or timed out; `2` a usage error, or a workflow the runner cannot read; `3` nothing failed, but a lane could not run (UNAVAILABLE), or the engine is missing or outside the script's range; `5` no test ran (`-k`, or the test a selector named, matched nothing); `130` interrupted.
+
+`util/run_tests.py` is a thin spec over the shared engine, `juniper_ci_tools.run_tests` (juniper-ci-tools 0.10.1, whose canonical home is juniper-ml's `juniper-ci-tools/` tree). The spec declares this repo's lane strategies (the two workflow lists), the `OPT_IN` table, the variables it removes and the `--help` text as a `RepoSpec`; everything that runs is the engine's. `src/tests/unit/test_run_tests.py` pins the spec against the real workflows and this section, through the engine's public API only, and the `unit-tests` job collects it. The engine's own suite is juniper-ml's `juniper-ci-tools/tests/test_run_tests.py`.
+
+That file loads the runner, so a `pytest` run that collects `src/tests/unit` needs the engine too. Without it, the file is one collection error that names the install, and the rest of the run goes on. The `[test]` extra and `dependency-docs`' later `juniper-ci-tools` install (that job installs `.[all]` first) ask for the same range, the script's `ENGINE_REQUIREMENT`, so no later step replaces the engine a job's tests ran with. The jobs that install `juniper-ci-tools` alone, for its lints and screens (`ci.yml`'s `docs`, `sequence-safety.yml` and `main-verify.yml`), keep `>=0.9.0,<0.10.0`, and so do the package workflows' per-file gates: those jobs install their own package's extras, which carry no engine, and the runner never offers their install, which would remove it. `util/run_coverage.bash` (`make coverage`) still reproduces the coverage floor on its own.
 
 ---
 

@@ -20,14 +20,17 @@ The test suite requires the following pytest plugins:
 **Using pip:**
 
 ```bash
-pip install pytest pytest-cov pytest-timeout pytest-xdist
+pip install pytest pytest-cov pytest-timeout pytest-xdist 'juniper-ci-tools>=0.10.1,<0.12.0'
 ```
 
 **Using conda (recommended):**
 
 ```bash
 conda install pytest pytest-cov pytest-timeout pytest-xdist -c conda-forge
+pip install 'juniper-ci-tools>=0.10.1,<0.12.0'   # PyPI only
 ```
+
+`juniper-ci-tools` is the engine of `util/run_tests.py`, the local test runner (`docs/REFERENCE.md` § Running Tests Locally). `src/tests/unit/test_run_tests.py` loads that runner, so without it that file is one collection error. `pip install -e ".[test]"` installs it with the rest of the test extra.
 
 **From the project environment** (the live env is **versioned** — currently `JuniperCascor1`; discover yours with `conda env list | grep JuniperCascor`, and never activate a `*-DEPRECATED` env):
 

@@ -5,7 +5,7 @@
 **Author**: Paul Calnon
 **License**: MIT License
 **Version**: 0.14.0
-**Last Updated**: 2026-11-30
+**Last Updated**: 2026-12-03
 
 ---
 
@@ -103,6 +103,9 @@ docker build -t juniper-cascor:latest .                           # Build contai
 docker run -p 8200:8200 juniper-cascor:latest                     # Run container
 
 # --- Testing ---
+python3 util/run_tests.py                            # CI's own test commands, any subset (docs/REFERENCE.md § Running Tests Locally)
+python3 util/run_tests.py --list all optional        # Every lane and its commands; runs nothing
+# Its engine is juniper-ci-tools>=0.10.1,<0.12.0 (the [test] extra); without it src/tests/unit/test_run_tests.py fails to collect
 bash src/tests/scripts/run_tests.bash                # Run all tests
 cd src && python -m pytest tests/ -v                 # Verbose test output
 cd src && python -m pytest tests/unit/ -v            # Unit tests only

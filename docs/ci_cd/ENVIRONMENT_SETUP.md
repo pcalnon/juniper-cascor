@@ -209,8 +209,8 @@ mamba env create -f conf/conda_environment.yaml --name JuniperCascor
 # 3. Activate environment
 conda activate JuniperCascor
 
-# 4. Install test dependencies
-pip install pytest pytest-cov pytest-timeout pytest-xdist
+# 4. Install test dependencies (juniper-ci-tools: the engine of util/run_tests.py, which src/tests/unit/test_run_tests.py loads)
+pip install pytest pytest-cov pytest-timeout pytest-xdist 'juniper-ci-tools>=0.10.1,<0.12.0'
 
 # 5. Create required directories
 mkdir -p logs src/logs reports/junit src/tests/reports
@@ -264,8 +264,8 @@ RUN mamba env create -f conf/conda_environment.yaml --name JuniperCascor
 # Activate environment in shell
 SHELL ["conda", "run", "-n", "JuniperCascor", "/bin/bash", "-c"]
 
-# Install test dependencies
-RUN pip install pytest pytest-cov pytest-timeout pytest-xdist
+# Install test dependencies (juniper-ci-tools: the engine src/tests/unit/test_run_tests.py loads)
+RUN pip install pytest pytest-cov pytest-timeout pytest-xdist 'juniper-ci-tools>=0.10.1,<0.12.0'
 
 # Copy project
 COPY . /app/
