@@ -177,6 +177,10 @@ test = [
     # CascadeCorrelationNetwork is run through juniper_model_core.conformance
     # via a test adapter (src/tests/conformance/). Pulls numpy (already present).
     "juniper-model-core[conformance]>=0.2.0,<0.4.0",
+    # The engine of util/run_tests.py, the local test runner. src/tests/unit/test_run_tests.py loads that runner, so
+    # every job that collects src/tests/unit needs it; CI's test jobs get it through [all]. The range is the runner's
+    # ENGINE_REQUIREMENT, which the same test file holds this entry to.
+    "juniper-ci-tools>=0.10.1,<0.12.0",
 ]
 # CLN-CC-10: dill is required by utils.check_object_pickleability, a
 # debugging helper for diagnosing multiprocessing pickle failures. It is

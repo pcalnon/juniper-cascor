@@ -142,8 +142,8 @@ source .venv/bin/activate
 # Core packages
 pip install torch numpy matplotlib h5py PyYAML
 
-# Testing packages
-pip install pytest pytest-cov
+# Testing packages (juniper-ci-tools: the engine of util/run_tests.py, which src/tests/unit/test_run_tests.py loads)
+pip install pytest pytest-cov 'juniper-ci-tools>=0.10.1,<0.12.0'
 
 # System monitoring
 pip install psutil

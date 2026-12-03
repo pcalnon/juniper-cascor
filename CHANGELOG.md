@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`util/run_tests.py` runs any subset of the tests locally, with the commands CI runs.** It is a thin spec over the
+  shared engine, `juniper_ci_tools.run_tests` in juniper-ci-tools 0.10.1: step 5 of § 4.3 of juniper-ml's
+  `notes/JUNIPER_2026-11-26_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-EXTRACTION-PROPOSAL.md`. It reads the twelve pytest
+  jobs of six workflows as lanes. `all` is the seven a pull request gates on: `unit-tests`,
+  `quick-integration-tests`, `integration-tests`, the WS-6 gates `conformance` and `golden-regression`, and the
+  `packages` group (`cascor-model`, `protocol`). `security` is opt-in, and `scheduled-tests.yml`'s four lanes are
+  optional. The script removes `JUNIPER_CASCOR_LOG_DIR` before the engine starts: CI never sets it, and six unit
+  tests assert its unset fallback. An engine outside `juniper-ci-tools>=0.10.1,<0.12.0` exits 3 and names the
+  install, since 0.10.0 refuses the conformance and performance-smoke lanes.
+  - `src/tests/unit/test_run_tests.py` (marked `unit`, so `unit-tests` collects it) pins the spec against the real
+    workflows, the engine's range and `docs/REFERENCE.md`'s new § Running Tests Locally. Without the engine it is one
+    collection error that names the install, not an INTERNALERROR that stops the whole session.
+  - `pyproject.toml`'s `[test]` extra gains `juniper-ci-tools>=0.10.1,<0.12.0` (pin policy B: § 9.4 of juniper-ml's
+    `notes/JUNIPER_2026-11-29_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-0-11-0-DESIGN.md`), which every CI job that runs
+    `src/tests` installs through `[all]`. `ci.yml`'s `dependency-docs` installs `.[all]` and then juniper-ci-tools
+    again, so its range moves from `>=0.9.0,<0.10.0` to the same one. The lint, screen and per-file-gate installs
+    keep theirs.
+  - `AGENTS.md` lists the runner; `docs/REFERENCE.md` documents it (§ Running Tests Locally, and the `[test]` table).
+    The guides that install the test dependencies by hand (`docs/testing/ENVIRONMENT_SETUP.md`,
+    `docs/install/ENVIRONMENT_SETUP.md`, `docs/ci_cd/QUICK_START.md`, `docs/ci_cd/ENVIRONMENT_SETUP.md`) install the
+    engine too, and the test file holds every range they state to the spec's.
+
 - **CI runs the tests on Python 3.15 as well, as informational legs that block nothing.** Phase 1 of the ecosystem's
   Python 3.15 migration (the Overtoad's request of 2026-11-14): 3.15 results are reported, and no merge, commit or
   deployment waits on them.

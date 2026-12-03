@@ -195,8 +195,8 @@ python -m pytest src/tests/integration -v -m "integration and not slow" --timeou
 # Install linting tools
 pip install black isort mypy flake8 flake8-bugbear flake8-comprehensions flake8-simplify
 
-# Install test tools
-pip install pytest pytest-cov pytest-timeout pytest-xdist
+# Install test tools (juniper-ci-tools: the engine of util/run_tests.py, which runs CI's test jobs as CI runs them)
+pip install pytest pytest-cov pytest-timeout pytest-xdist 'juniper-ci-tools>=0.10.1,<0.12.0'
 
 # Run all checks
 cd src
