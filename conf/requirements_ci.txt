@@ -55,7 +55,7 @@ charset-normalizer==3.5.3
 click==8.5.1
 contourpy==1.4.0
 coverage==7.17.5
-cryptography==50.0.2
+cryptography==51.0.1
 cuda-bindings==13.5.0
 cuda-pathfinder==1.9.1
 cuda-toolkit==13.5.0
