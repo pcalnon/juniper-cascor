@@ -29,11 +29,11 @@ cuda-toolkit==13.2.2
     # via torch
 cycler==0.12.1
     # via matplotlib
-fastapi==0.165.1
+fastapi==0.165.2
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
-filelock==4.3.2
+filelock==4.3.3
     # via torch
 fonttools==4.69.1
     # via matplotlib
@@ -45,7 +45,7 @@ h5py==3.16.0
     # via juniper-cascor (pyproject.toml)
 httptools==0.9.0
     # via uvicorn
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   requests
@@ -126,7 +126,7 @@ nvidia-nvshmem-cu13==3.7.2
     # via torch
 nvidia-nvtx==13.2.86
     # via cuda-toolkit
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.1
     # via fastapi
 packaging==26.4
     # via matplotlib
@@ -200,7 +200,7 @@ urllib3==2.8.0
     #   juniper-data-client
     #   requests
     #   sentry-sdk
-uvicorn==0.55.0
+uvicorn==0.56.0
     # via juniper-cascor (pyproject.toml)
 uvloop==0.23.0
     # via uvicorn
