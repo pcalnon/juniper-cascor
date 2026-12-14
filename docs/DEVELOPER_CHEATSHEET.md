@@ -1,6 +1,6 @@
 # Developer Cheatsheet — juniper-cascor
 
-**Version**: 1.0.14  |  **Date**: 2026-11-30  |  **Project**: juniper-cascor
+**Version**: 1.0.15  |  **Date**: 2026-12-14  |  **Project**: juniper-cascor
 
 ---
 
@@ -150,14 +150,14 @@ Metrics nuance:
 | `JUNIPER_WS_HEARTBEAT_INTERVAL_SEC` | `30` | Training/control heartbeat ping interval (`AliasChoices` name; **not** `JUNIPER_CASCOR_`-prefixed). `<= 0` disables the heartbeat. |
 | `JUNIPER_WS_HEARTBEAT_PONG_TIMEOUT_SEC` | `10` | Training/control pong/liveness window before heartbeat close (same `AliasChoices` binding). |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` | `30.0` | Worker heartbeat stale timeout (CONC-10 reap). |
-| `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | `120.0` | Fallback reassignment for orphaned in-flight tasks. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout — reaching it means none of them fired. |
+| `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | `120.0` | Fallback reassignment for orphaned in-flight tasks. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout, and so does a task's first refusal in a round for an over-32-entry `tensor_manifest` that names the worker's own task — reaching it means none of them fired. |
 | `JUNIPER_CASCOR_AUTO_START_DATA_SERVICE` / `_CANOPY` | `false` | Local companion auto-start; a failed health probe terminates the subprocess and clears `_active_services` (see troubleshooting). |
 
 **Secrets tip:** Prefer a readable non-empty `*_FILE` in compose. If the mount exists but is unreadable, boot continues with the plain env var (or open auth when neither is set) — fix file permissions rather than assuming the env var was ignored.
 
 **BLAS width:** both entry points cap OMP/MKL/OpenBLAS at 2 wherever those three variables are unset (`JUNIPER_CASCOR_BLAS_THREADS`; `0` / `off` / `none` sets nothing). A value exported before start wins, including one variable at a time. Setting them after numpy or torch has loaded does nothing. WS-6 lanes export all three (plus VECLIB and NUMEXPR) as `1`, which beats this default. Detail: [BLAS thread width](install/REFERENCE.md#blas-thread-width).
 
-**Worker tip — the four immediate-requeue paths.** Nothing in-flight should wait for the 120s reassignment timeout; grep the coordinator log for the matching line to tell them apart:
+**Worker tip — the immediate-requeue paths.** Nothing in-flight should wait for the 120s reassignment timeout; grep the coordinator log for the matching line to tell them apart:
 
 | Trigger | Method | Log line |
 |---------|--------|----------|
@@ -165,6 +165,7 @@ Metrics nuance:
 | Bad binary frame, socket stays open | `abort_in_flight_result` | `requeued after soft result-frame abort` |
 | Clean socket close (incl. mid-frame) | `handle_worker_disconnect` | `requeued after worker … disconnect` |
 | `task_assign` send failed post-assignment | `requeue_after_dispatch_failure` | `requeued after dispatch send failure` |
+| Over-32-entry `tensor_manifest` naming the worker's own task, its registry slot holding that task or nothing, once per task per round (R53-F1; no id, another id, a slot that holds a different task, or a second refusal waits for the sweep) | `release_refused_result` | `requeued after a refused result` |
 
 The abort and dispatch-failure paths matter most: the worker keeps heartbeating while busy, so CONC-10 never reaps it. See [API Reference — WS `/ws/v1/workers`](api/JUNIPER_CASCOR_API_REFERENCE.md#ws-wsv1workers).
 

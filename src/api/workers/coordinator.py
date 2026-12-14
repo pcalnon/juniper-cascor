@@ -29,10 +29,21 @@ logger = logging.getLogger("juniper_cascor.api.workers.coordinator")
 # collection budget. Small enough to be responsive, large enough to be cheap.
 _RESULT_COLLECTION_POLL_INTERVAL = 1.0
 
+# R53-F1 (flood-4 rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool): how many times one task
+# may be freed and requeued in a round after a refused result (WorkerCoordinator.release_refused_result).
+# A result that is refused every time would otherwise go back to the same worker the moment it is refused,
+# for as long as the round lasts. Past the cap the worker keeps the task until the reassignment sweep.
+_MAX_FAST_RECLAIMS = 1
+
 
 @dataclass
 class PendingTask:
-    """A task that has been dispatched but not yet completed."""
+    """A task that has been dispatched but not yet completed.
+
+    ``fast_reclaims`` counts the times this task was freed and requeued after a refused result
+    (:meth:`WorkerCoordinator.release_refused_result`). Every task a round submits starts at 0, so the
+    count is per task per round.
+    """
 
     task_id: str
     round_id: str
@@ -43,6 +54,7 @@ class PendingTask:
     assigned_worker_id: str | None = None
     dispatched_at: float = field(default_factory=time.time)
     completed: bool = False
+    fast_reclaims: int = 0
 
 
 @dataclass
@@ -250,6 +262,68 @@ class WorkerCoordinator:
                     worker_id,
                 )
 
+    def release_refused_result(self, worker_id: str, task_id: Any) -> int:
+        """Free ``worker_id`` and requeue its task after its result was refused, once per task per round.
+
+        ``_handle_task_result`` calls this when it refuses a ``task_result`` before :meth:`submit_result` for a
+        ``tensor_manifest`` of more than 32 entries. ``task_id`` is the id the refused result names, ``None``
+        when it names none. The release is keyed on it (R53-F1, the Overtoad's rulings S23-Q1 and S24-Q1):
+
+        * It names an unfinished task the coordinator has assigned to this worker, the worker's registry slot
+          holds that task or nothing, and the task was not freed this way before in the round: the task goes to
+          the tail of the queue and the worker is freed (``complete_task(..., success=False)``), so the dispatch
+          that follows can hand the worker the next task. The slot can be empty while the assignment stands: a
+          soft abort naming an unknown id, or a wrong-worker reject, frees the slot without requeueing, and the
+          stale-worker sweep can drop the worker's entry. Freeing then takes nothing back.
+        * It names no task, a finished one, or a task the coordinator has assigned to another worker or to none
+          (a late copy of a task the round boundary dropped, a task the sweep took back, another worker's task):
+          nothing changes. Freeing there would take back the task the worker holds now, or take the task from
+          the worker the coordinator gave it to. A result that names no task cannot be told from a late copy,
+          so it waits for the sweep, as an unknown id does (ruling S24-Q1).
+        * The worker's registry slot holds a different task than the one named: nothing changes, since freeing
+          would clear that other task's slot.
+        * The task was freed this way once already this round (``PendingTask.fast_reclaims`` has reached
+          ``_MAX_FAST_RECLAIMS``): nothing changes, and the worker keeps the task until the sweep.
+
+        A worker left on its task this way is freed by the reassignment sweep (``task_reassignment_timeout``),
+        a new round or :meth:`cancel_round`, whichever comes first. A worker whose registry slot names a task the
+        coordinator has since given to another worker (after a soft abort that named that task) is freed by none of
+        the three, here as before; its disconnect frees it. :meth:`submit_result` does not call this. The soft
+        result-frame aborts (:meth:`abort_in_flight_result`) and the schema / tensor rejects
+        (``_reject_and_requeue_task``) keep their own requeue, which is neither keyed to the worker's own task nor
+        capped.
+
+        Returns:
+            The number of tasks requeued: 1, or 0 when nothing changed.
+        """
+        with self._lock:
+            return self._release_refused_result_locked(worker_id, task_id)
+
+    def _release_refused_result_locked(self, worker_id: str, task_id: Any) -> int:
+        # Compare by equality, never by hashing: ``task_id`` is whatever the worker sent. ``None`` (no id)
+        # equals no task's id, so a result that names none frees nothing (ruling S24-Q1).
+        task = next((pending for pending in self._pending_tasks.values() if pending.task_id == task_id), None)
+        if task is None or task.completed or task.assigned_worker_id != worker_id:
+            logger.info("Refused result from worker %s names no task assigned to it — nothing is released", worker_id)
+            return 0
+        # An empty registry slot, or a worker the registry no longer has, holds nothing to take back; a slot that
+        # holds a different task would lose it.
+        current = self._registry.get(worker_id)
+        if current is not None and current.active_task_id not in (None, task.task_id):
+            logger.info("Refused result from worker %s names task %s while its slot holds %s — nothing is released", worker_id, task.task_id, current.active_task_id)
+            return 0
+        if task.fast_reclaims >= _MAX_FAST_RECLAIMS:
+            logger.warning("Task %s refused again from worker %s — it stays assigned until the reassignment sweep", task.task_id, worker_id)
+            return 0
+        task.fast_reclaims += 1
+        task.assigned_worker_id = None
+        task.dispatched_at = time.time()
+        if task.task_id not in self._unassigned_tasks:
+            self._unassigned_tasks.append(task.task_id)
+        self._registry.complete_task(worker_id, success=False)
+        logger.info("Task %s requeued after a refused result from worker %s", task.task_id, worker_id)
+        return 1
+
     def submit_tasks(
         self,
         round_id: str,
@@ -405,6 +479,11 @@ class WorkerCoordinator:
         """Submit a task result from a worker.
 
         Called by the WebSocket handler when a worker sends a task_result message.
+
+        A result that names no task (``task_id`` absent or ``null``) is rejected as an unknown id is, without
+        freeing the worker: it cannot be told from a late copy of a task the round boundary dropped, and freeing
+        there would take back the task the worker holds now. The worker keeps it until the reassignment sweep, a
+        new round or :meth:`cancel_round` frees it (R53-F1, ruling S24-Q1).
 
         Args:
             worker_id: ID of the worker submitting the result.

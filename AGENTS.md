@@ -5,7 +5,7 @@
 **Author**: Paul Calnon
 **License**: MIT License
 **Version**: 0.14.0
-**Last Updated**: 2026-12-03
+**Last Updated**: 2026-12-14
 
 ---
 
@@ -176,7 +176,7 @@ pre-commit install                                   # Install hooks
 | `JUNIPER_CASCOR_ALLOW_MISSING_VALIDATION_SPLIT` | Proceed when an artifact carries `X_test` but **no** `X_val` (design rule 2): `X_test` becomes the in-loop signal and the run is MARKED, because early stopping then selects on the rows the final score is reported from. OFF: refuse. Neither partition present (rule 3) refuses outright and **no** switch re-enables it. Read on the artifact-ingest paths; the inline `start_training` route, handed tensors directly, never reaches it. | `false` |
 | **Remote Workers** | | |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` | Worker heartbeat stale timeout, seconds (CONC-10 reap) | `30.0` |
-| `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | Fallback reassignment for orphaned in-flight tasks, seconds. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout -- reaching it means none of them fired. | `120.0` |
+| `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | Fallback reassignment for orphaned in-flight tasks, seconds. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout, and so does a task's first refusal in a round for an over-32-entry `tensor_manifest` naming the worker's own task (`release_refused_result`) -- reaching it means none of them fired. | `120.0` |
 | **Legacy / Integration** | | |
 | `CASCOR_LOG_LEVEL` | Override log level at runtime | `INFO` |
 | `JUNIPER_DATA_URL` | JuniperData service URL | `http://localhost:8100` |
