@@ -395,6 +395,11 @@ async def _handle_task_result(
             len(manifest),
         )
         await websocket.send_json(WorkerProtocol.build_error(f"tensor_manifest has too many entries: {len(manifest)} > {_MAX_TENSOR_MANIFEST_ENTRIES}"))
+        # R53-F1: free the worker and requeue its task when the result names the task it holds, once per task
+        # per round, so the dispatch after this result can reassign. A result naming no task, or another one,
+        # leaves the worker on its task until the reassignment sweep. Frames the worker still sends reach
+        # ``_message_loop`` as stray binary frames and are ignored there.
+        coordinator.release_refused_result(worker_id, msg.get("task_id"))
         return
 
     tensors: dict = {}
