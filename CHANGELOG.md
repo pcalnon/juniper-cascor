@@ -133,6 +133,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A worker result refused for its `tensor_manifest` size frees its worker and requeues its task when it names that
+  task, once per task per round (behavior change).** R53-F1: the Overtoad's flood-4 rulings S23-Q1 (2026-12-12,
+  "Keyed + one retry") and S24-Q1 (2026-12-13, "Wait, like an unknown id"), landed in juniper-service-core's worker
+  pool by juniper-ml#2963 and ported to this pool under ruling S24-Q2. `_handle_task_result` refuses a `task_result` whose
+  `tensor_manifest` has more than 32 entries before it reads a frame, and the worker kept its task until the
+  reassignment sweep (`JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT`, 120 s by default), so the dispatch
+  after the refusal sent nothing. The refusal now calls the new `WorkerCoordinator.release_refused_result`: when the
+  result names the task the coordinator has assigned to the worker, and the worker's registry slot holds that task or
+  nothing, the task goes to the tail of the queue and the worker is freed (`complete_task(..., success=False)`, which
+  counts a failure when the slot held the task), so that dispatch hands the worker the next task.
+  - **Keyed.** A refused result that names no task (no `task_id`, or `null`), an id of no task, or another task (a late
+    copy of a task the round boundary dropped, another worker's, a finished one) frees nothing. The id is compared by
+    equality, never hashed. cascor's coordinator and registry can disagree, and the release follows the coordinator's
+    assignment unless that would take something back:
+    - **An empty slot frees.** A soft abort naming an unknown id, or a wrong-worker reject (juniper-cascor#793), frees
+      the registry slot without requeueing, and the stale-worker sweep can then drop the worker's entry; the
+      coordinator still assigns the task to the worker. The slot holds nothing to take back, so the release frees the
+      task once, as juniper-service-core's release, keyed on its coordinator's assignment, does.
+    - **A slot that holds a different task waits.** After such a slot release the worker can be handed a second task,
+      and freeing the first would clear the second's slot.
+    - **Another worker's task waits.** A soft abort that names another worker's task takes the task from that worker
+      and a later dispatch hands it on, while the worker it was taken from still has it in its registry slot; freeing
+      for that worker would take the task from the one the coordinator gave it to.
+  - **Capped.** One such reclaim per task per round (`PendingTask.fast_reclaims`, a new last field defaulting to 0;
+    `_MAX_FAST_RECLAIMS` = 1). A second refusal of the same task leaves it with its worker until the sweep, as before.
+  - **Unchanged.** `submit_result` (a result with no `task_id` that reaches it is still rejected as an unknown id), the
+    soft result-frame aborts (`abort_in_flight_result`), the schema and tensor rejects (`_reject_and_requeue_task`),
+    the wrong-worker reject, the sweep, the disconnect path, and the refusal of a `tensor_manifest` that is not an
+    object: no ruling covers them (juniper-cascor#792 and #793, juniper-cascor-worker#245). cascor has no total
+    attachment budget, so there is no second refusal site. juniper-cascor-worker sends at most four tensors and
+    always names its task, so it does not reach the changed path.
+  - **Tests**: the new `src/tests/unit/api/test_worker_refused_result_release.py` (30 cases). The release frees and
+    requeues once, a next round's task gets its own reclaim, and frames sent after a refusal are strays while the
+    round completes. It frees once and then waits at the cap for a task whose slot is empty (after a soft abort, and
+    after a wrong-worker reject), and frees, without raising, a task whose worker the registry has dropped. It keeps
+    the task for a result with no `task_id` (refused at the stream, or rejected by `submit_result`, then swept), an id
+    of no task (garbled, falsy, unhashable), a late copy after a new round or after `cancel_round` and the next round,
+    a finished task, a second refusal (until the sweep), another worker's task, a slot that holds a different task, and
+    a task a soft abort took from the worker; it does not queue a task twice, and the refusal of a `tensor_manifest`
+    that is not an object frees nothing. The lookup, the slot read, the requeue and the release run in one section of
+    the coordinator lock. `docs/REFERENCE.md`, `docs/api/JUNIPER_CASCOR_API_REFERENCE.md`,
+    `docs/DEVELOPER_CHEATSHEET.md` (1.0.15), `docs/testing/REFERENCE.md` and `AGENTS.md` (the reassignment-timeout row)
+    describe it.
+
 - **The lockfile regen's own failure message never printed: a GraphQL error ended the step at the `gh` line**
   (`.github/workflows/lockfile-update.yml`, banner 0.2.2). `gh api graphql` exits 1, not 0, on a response that
   carries GraphQL `errors` (it writes the body to stdout and `gh: <message>` to stderr; cli/cli

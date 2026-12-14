@@ -572,7 +572,7 @@ python -m coverage report --fail-under=80   # Current aggregate threshold
 
 ## Worker In-Flight Recovery and Teardown Regressions
 
-Coverage for all four immediate-requeue paths, result integrity, round cancellation, receive-site protocol guards, and anomaly-history teardown lives in the API unit suite:
+Coverage for all four immediate-requeue paths, the keyed and capped fifth (a refused result that names its task), result integrity, round cancellation, receive-site protocol guards, and anomaly-history teardown lives in the API unit suite:
 
 | Area | Files / focus |
 |------|----------------|
@@ -582,13 +582,14 @@ Coverage for all four immediate-requeue paths, result integrity, round cancellat
 | Requeue path 2 — soft binary-frame abort | `test_worker_coordinator.py` / `test_worker_stream.py` — text / oversized / decode paths call `abort_in_flight_result` |
 | Requeue path 3 — clean WebSocket disconnect | `test_worker_coordinator.py` — `TestHandleWorkerDisconnect` (requeue + deregister + send-callback drop under one lock) |
 | Requeue path 4 — dispatch send failure | `test_worker_coordinator.py` — `TestRequeueAfterDispatchFailure`; `test_worker_stream.py` — `test_send_json_failure_requeues_assigned_task`, `test_send_bytes_failure_requeues_after_partial_send` |
+| Requeue path 5 — an over-32-entry `tensor_manifest` naming the worker's own task, once per task per round (R53-F1) | `test_worker_refused_result_release.py` — the release frees and requeues once, a next round's task gets its own reclaim, frames after a refusal are strays; a task whose registry slot is empty (after a soft abort or a wrong-worker reject) or whose worker the registry dropped is freed once; it keeps the task for no `task_id`, an id of no task, a late copy, a finished task, a second refusal, another worker's task, a slot that holds a different task and a task a soft abort took from the worker; it queues a task once; the type refusal of a `tensor_manifest` frees nothing; the lookup, the slot read, the requeue and the release run in one section of the coordinator lock |
 | Round cancellation frees registry busy state | `test_worker_coordinator.py` — `TestCancelRound::test_cancel_frees_registry_active_task` |
 | Non-object JSON + `tensor_manifest` guards | `test_worker_stream.py` / `test_worker_protocol.py` — object-only messages; manifest type + ≤ 32 entries; UTF-8 dtype `ValueError` |
 | Anomaly history on deregister | `test_worker_security_integration.py` — `test_disconnect_clears_anomaly_history`, `test_disconnect_without_anomaly_detector_still_cleans_up` |
 
 ```bash
 cd src
-python -m pytest tests/unit/api/test_worker_coordinator.py tests/unit/api/test_worker_stream.py tests/unit/api/test_worker_protocol.py -v
+python -m pytest tests/unit/api/test_worker_coordinator.py tests/unit/api/test_worker_stream.py tests/unit/api/test_worker_protocol.py tests/unit/api/test_worker_refused_result_release.py -v
 python -m pytest tests/unit/api/test_worker_security_integration.py -k "anomaly" -v
 ```
 
