@@ -75,12 +75,12 @@ cycler==0.12.1
     # via
     #   -c requirements.lock
     #   matplotlib
-fastapi==0.165.2
+fastapi==0.168.0
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
-filelock==4.3.3
+filelock==4.5.3
     # via
     #   -c requirements.lock
     #   torch
@@ -104,7 +104,7 @@ httptools==0.9.0
     # via
     #   -c requirements.lock
     #   uvicorn
-idna==3.21
+idna==3.22
     # via
     #   -c requirements.lock
     #   anyio
@@ -117,7 +117,7 @@ juniper-cascor-protocol==0.2.0
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
-juniper-data==0.17.1
+juniper-data==0.18.0
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
@@ -228,7 +228,7 @@ requests==2.34.2
     # via
     #   -c requirements.lock
     #   juniper-data-client
-sentry-sdk==3.0.2
+sentry-sdk==3.1.0
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
@@ -273,11 +273,11 @@ urllib3==2.8.0
     #   juniper-data-client
     #   requests
     #   sentry-sdk
-uvicorn==0.56.0
+uvicorn==0.57.0
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
-uvloop==0.23.0
+uvloop==0.24.0
     # via
     #   -c requirements.lock
     #   uvicorn
