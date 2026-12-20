@@ -273,8 +273,8 @@ class WorkerCoordinator:
           holds that task or nothing, and the task was not freed this way before in the round: the task goes to
           the tail of the queue and the worker is freed (``complete_task(..., success=False)``), so the dispatch
           that follows can hand the worker the next task. The slot can be empty while the assignment stands: a
-          soft abort naming an unknown id, or a wrong-worker reject, frees the slot without requeueing, and the
-          stale-worker sweep can drop the worker's entry. Freeing then takes nothing back.
+          soft abort naming an unknown id frees the slot without requeueing, and the stale-worker sweep can drop
+          the worker's entry. Freeing then takes nothing back.
         * It names no task, a finished one, or a task the coordinator has assigned to another worker or to none
           (a late copy of a task the round boundary dropped, a task the sweep took back, another worker's task):
           nothing changes. Freeing there would take back the task the worker holds now, or take the task from
@@ -524,9 +524,8 @@ class WorkerCoordinator:
             # Ownership: only the currently assigned worker may submit.
             # Reject the unassigned (pre-dispatch / post-requeue) window so a
             # peer that merely knows ``task_id`` cannot complete work it was
-            # never given. Wrong-worker rejects also free the submitter's
-            # busy slot; unassigned rejects must not wipe an unrelated
-            # active assignment on the submitter.
+            # never given. Neither reject frees anything: the submitter's
+            # registry slot may hold the task it was handed since.
             if task.assigned_worker_id is None:
                 logger.warning("Result for unassigned task %s from worker %s — rejected", task_id, worker_id)
                 return False
@@ -537,16 +536,13 @@ class WorkerCoordinator:
                     worker_id,
                     task.assigned_worker_id,
                 )
-                # Deliberately frees the submitter WITHOUT requeueing — the odd
-                # one out among this method's rejects. The schema / weightless-
-                # success / tensor rejects below all call
-                # ``_reject_and_requeue_task`` because the *assignee itself*
-                # returned something unusable, so the task is genuinely up for
-                # grabs. Here the task is still validly assigned to a different,
-                # live worker: requeueing would let any peer that merely knows
-                # ``task_id`` yank an in-flight assignment away from its real
-                # owner. Only the bogus submitter's own busy slot is released.
-                self._registry.complete_task(worker_id, success=False)
+                # Frees nothing and requeues nothing (juniper-cascor#793, as in
+                # juniper-service-core's pool). The task is validly assigned to
+                # another live worker, so requeueing would let any peer that
+                # merely knows ``task_id`` take it from its owner. Freeing the
+                # submitter is wrong too: a late valid result for a task the
+                # sweep took back arrives while the submitter computes its next
+                # task, and ``complete_task`` would empty that task's slot.
                 return False
 
             # Validate against schema (Section 12.7 rules 1, 3)
