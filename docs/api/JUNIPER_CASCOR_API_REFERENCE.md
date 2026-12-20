@@ -1884,7 +1884,9 @@ Ownership is a trust boundary: without it a peer, stale, or malicious worker cou
 
 **Result integrity — `success=True` requires weights.** `_dispatch_to_remote_workers` reconstructs a `CandidateUnit` from the result; when `weights` is absent it leaves the unit at its random-init parameters. Accepting a `success=True` payload with no weights would therefore poison N-best candidate selection with an untrained unit that still carries the worker's claimed correlation. The guard fires only for `success is True` — a `success=False` result may legitimately omit tensors and is accepted. Because the check runs ahead of `validate_tensors`, empty arrays fail closed here rather than raising inside the magnitude check.
 
-Note the deliberate asymmetry: this guard calls `registry.complete_task(..., success=False)` **without** `_reject_and_requeue_task`, so unlike a schema/tensor reject the pending task keeps its `assigned_worker_id` and falls back to the 120s `_check_task_timeouts` sweep.
+This guard requeues through `_reject_and_requeue_task`, like the schema and tensor rejects.
+
+**A rejected result is requeued once per task per round** (juniper-cascor#792, as R53-F1 caps the stream's refusal). The schema, weightless-success and tensor rejects are deterministic: the requeued task carries the same `candidate_seed` and round tensors, so the worker returns the same result and it is rejected again. `_reject_and_requeue_task` frees the worker and requeues the task only while `PendingTask.fast_reclaims` is below `_MAX_FAST_RECLAIMS` (1), the counter `release_refused_result` also spends. A further reject leaves the task with its worker, which stays busy, until the 120s sweep, a new round or `cancel_round`; the rest of the round's tasks go to other workers or wait. Log line: `Task <id> rejected again from worker <w> — it stays assigned until the reassignment sweep`.
 
 **Round cancellation (`WorkerCoordinator.cancel_round`)** — When a candidate round is cancelled (stop / shutdown / early exit), the coordinator first captures every worker still holding an in-flight assignment, then clears `_pending_tasks` / `_unassigned_tasks` / `_results` / `_completed_task_ids`, resets the round identity, unblocks `collect_results`, and finally calls `registry.complete_task(worker_id, success=False)` for each captured worker.
 
@@ -1906,7 +1908,7 @@ Regression pins: `src/tests/unit/api/test_worker_coordinator.py` — `TestSubmit
 
 | Failure mode | Coordinator path | Worker released via | Socket fate | Requeue log line |
 |--------------|------------------|---------------------|-------------|------------------|
-| Schema or tensor-manifest reject inside `submit_result` | `_reject_and_requeue_task` | `complete_task(..., success=False)` | Stays open | `Task <id> requeued after rejected result from worker <w>` |
+| Schema, weightless-success or tensor-manifest reject inside `submit_result`, once per task per round (juniper-cascor#792) | `_reject_and_requeue_task` | `complete_task(..., success=False)` | Stays open | `Task <id> requeued after rejected result from worker <w>` |
 | Soft binary-frame abort (text instead of bytes, frame over 100 MB, or a `BinaryFrame.decode` `ValueError`) | `abort_in_flight_result` | `complete_task(..., success=False)` | Stays open; in-band `error` JSON | `Task <id> requeued after soft result-frame abort from worker <w>` |
 | Clean WebSocket close, including mid-binary-frame | `handle_worker_disconnect` | `registry.deregister` + `unregister_send_callback` (the worker is gone, so there is no busy slot to free) | Closed | `Task <id> requeued after worker <w> disconnect` |
 | `task_assign` never delivered — `send_json` / `send_bytes` raised after `get_next_assignment` already marked the task assigned | `requeue_after_dispatch_failure` | `complete_task(..., success=False)` | Usually still open | `Task <id> requeued after dispatch send failure to worker <w>` |
