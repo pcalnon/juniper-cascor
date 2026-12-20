@@ -133,6 +133,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The reassignment sweep frees a worker only while it holds the timed-out task, and queues the task once (behavior
+  change).** `_check_task_timeouts` called `complete_task` on a timed-out task's assignee whatever its registry slot
+  held, and appended the task to the queue without checking it. A worker whose slot was emptied (a soft abort naming
+  an unknown id) and refilled with a second task lost that task's slot when the first timed out, so it could be handed
+  a third task while it still computed the second, and the second could be computed twice (session 24's c8). The sweep
+  now frees the assignee only while its slot holds this task, and appends the task only when it is not queued already,
+  as in juniper-service-core's pool. Stage 1, row 6 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's ruling Q2 of
+  2026-12-20).
+  - **Tests**: three in `test_worker_coordinator.py`'s `TestHealthMonitor`. The sweep frees the worker holding the
+    timed-out task and counts a failure; it leaves a worker that holds another task on that task, uncharged; and it
+    does not queue a task twice. The last two fail on the old sweep. `docs/REFERENCE.md` and
+    `docs/api/JUNIPER_CASCOR_API_REFERENCE.md` describe it.
+
 - **A result from the wrong worker frees nothing (juniper-cascor#793, behavior change).** `submit_result` refused a
   result for a task assigned to another worker and then freed the submitter's registry slot
   (`complete_task(worker_id, success=False)`). A late valid result for a task the reassignment sweep took back arrives
