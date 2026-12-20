@@ -13,9 +13,10 @@ Everything else leaves the worker on its task until the reassignment sweep (120 
 ``cancel_round``, as before: a result that names no task (no ``task_id``, or ``null``; ``submit_result`` does not
 call the release), an id of no task (garbled, falsy or unhashable), another task (a late copy of a dropped task, a
 finished task, another worker's task), a task whose worker's registry slot holds a different task, and a second
-refusal of the same task in the round. The soft result-frame aborts, the schema and tensor rejects, the wrong-worker
-reject, the sweep, the disconnect path and the refusal of a ``tensor_manifest`` that is not an object are unchanged
-(juniper-cascor#792, #793; juniper-cascor-worker#245); some tests use them to build the states the release meets.
+refusal of the same task in the round. The soft result-frame aborts, the schema and tensor rejects, the sweep, the
+disconnect path and the refusal of a ``tensor_manifest`` that is not an object keep their own behavior
+(juniper-cascor#792; juniper-cascor-worker#245); some tests use them to build the states the release meets. The
+wrong-worker reject frees nothing (juniper-cascor#793).
 
 The sweep is driven by moving a task's ``dispatched_at`` back and calling ``_check_task_timeouts``, never by waiting.
 """
@@ -408,10 +409,11 @@ class TestARefusedResultThatDoesNotNameItsTaskKeepsIt:
 class TestTheReleaseKeysOnTheCoordinatorAndTheSlot:
     """Called directly: the task must be the worker's in the coordinator, and the worker's registry slot must hold it or nothing.
 
-    cascor's coordinator and registry can disagree. A soft abort naming an unknown id, a wrong-worker reject
-    (juniper-cascor#793) and the stale-worker sweep after either can empty or drop the worker's slot while the coordinator
-    still assigns it the task: the release frees there, since it takes nothing back. A soft abort naming another worker's
-    task takes it from that worker, and the slot of a worker that took a second task names that task: the release waits
+    cascor's coordinator and registry can disagree. A soft abort naming an unknown id, and the stale-worker sweep after
+    it, can empty or drop the worker's slot while the coordinator still assigns it the task: the release frees there,
+    since it takes nothing back. A wrong-worker reject frees nothing (juniper-cascor#793), so the slot keeps its task.
+    A soft abort naming another worker's task takes it from that worker, and the slot of a worker that took a second
+    task names that task: the release waits
     there, since freeing would take a task from the worker the coordinator gave it to, or clear the other task's slot.
     """
 
@@ -469,9 +471,10 @@ class TestTheReleaseKeysOnTheCoordinatorAndTheSlot:
         assert (registry.get("w1").active_task_id, registry.get("w1").tasks_failed, coordinator._unassigned_tasks) == (second, 1, [])
         assert (coordinator._pending_tasks[first].assigned_worker_id, coordinator._pending_tasks[second].assigned_worker_id) == ("w1", "w1")
 
-    def test_an_empty_slot_after_a_wrong_worker_reject_frees_once(self, registry, coordinator):
-        """t1 overran and went to w2; w1 had taken t2. w1's valid late result for t1 is a wrong-worker reject, which empties
-        w1's slot and leaves t2 assigned to it. A refused result naming t2 frees it once; after w1 takes it back, the cap holds."""
+    def test_a_wrong_worker_reject_keeps_the_submitters_slot_and_its_task_frees_once(self, registry, coordinator):
+        """juniper-cascor#793: t1 overran and went to w2; w1 had taken t2. w1's valid late result for t1 is a wrong-worker
+        reject, which frees nothing: w1's slot keeps t2, and w2 keeps t1. A refused result naming t2 frees it once; after
+        w1 takes it back, the cap holds."""
         registry.register("w1", {})
         registry.register("w2", {})
         first, second = _submit(coordinator, 2)
@@ -480,7 +483,8 @@ class TestTheReleaseKeysOnTheCoordinatorAndTheSlot:
         assert coordinator.get_next_assignment("w1") is not None  # w1 takes t2
         assert coordinator.get_next_assignment("w2") is not None  # w2 takes t1
         assert coordinator.submit_result("w1", _envelope(first), {"weights": WEIGHTS}) is False
-        assert (registry.get("w1").active_task_id, registry.get("w1").tasks_failed, coordinator._pending_tasks[second].assigned_worker_id) == (None, 2, "w1")
+        assert (registry.get("w1").active_task_id, registry.get("w1").tasks_failed, coordinator._pending_tasks[second].assigned_worker_id) == (second, 1, "w1")
+        assert (registry.get("w2").active_task_id, coordinator._pending_tasks[first].assigned_worker_id, coordinator._unassigned_tasks) == (first, "w2", [])
 
         assert coordinator.release_refused_result("w1", second) == 1
         assert (coordinator._pending_tasks[second].assigned_worker_id, coordinator._unassigned_tasks, registry.get("w1").tasks_failed) == (None, [second], 2)

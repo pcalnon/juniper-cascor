@@ -133,6 +133,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A result from the wrong worker frees nothing (juniper-cascor#793, behavior change).** `submit_result` refused a
+  result for a task assigned to another worker and then freed the submitter's registry slot
+  (`complete_task(worker_id, success=False)`). A late valid result for a task the reassignment sweep took back arrives
+  while its sender computes its next task, so the free emptied that task's slot: the worker looked idle and could be
+  handed a second task while the first stayed assigned to it. The reject now frees nothing, as in
+  juniper-service-core's pool; the task stays with its assignee, and the submitter keeps its slot. Stage 1, row 5 of
+  juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's
+  rulings Q2 and Q7 of 2026-12-20).
+  - **Tests**: `test_worker_refused_result_release.py`'s wrong-worker case, which pinned the empty slot, now pins the
+    kept one (the submitter's slot and failure count, and the assignee's task); the refused-result release still frees
+    the submitter's task once and then holds the cap. `docs/REFERENCE.md`, `docs/api/JUNIPER_CASCOR_API_REFERENCE.md`
+    and `docs/testing/REFERENCE.md` describe it.
+
 - **A worker result refused for its `tensor_manifest` size frees its worker and requeues its task when it names that
   task, once per task per round (behavior change).** R53-F1: the Overtoad's flood-4 rulings S23-Q1 (2026-12-12,
   "Keyed + one retry") and S24-Q1 (2026-12-13, "Wait, like an unknown id"), landed in juniper-service-core's worker
