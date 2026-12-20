@@ -745,6 +745,24 @@ class TestHealthMonitor:
         coordinator._check_task_timeouts()
         assert coordinator.has_pending_tasks() is True
 
+    def test_stale_worker_sweep_leaves_another_workers_task_its_slot_still_names(self, coordinator, registry):
+        """w2's soft abort names w1's t1 and takes it; w2 is handed t1 while w1's slot still names it.
+
+        When w1 goes stale the sweep requeues what the coordinator assigns to w1 (nothing), so t1 stays with w2.
+        """
+        registry.register("w1", {})
+        registry.register("w2", {})
+        (first,) = coordinator.submit_tasks("round-1", _make_task_specs(1), _make_tensors())
+        coordinator.get_next_assignment("w1")
+        coordinator.abort_in_flight_result("w2", first)
+        assert coordinator.get_next_assignment("w2") is not None
+        registry.get("w1").last_heartbeat -= 1000
+
+        coordinator._check_stale_workers()
+
+        assert registry.get("w1") is None
+        assert (coordinator._pending_tasks[first].assigned_worker_id, registry.get("w2").active_task_id, coordinator._unassigned_tasks) == ("w2", first, [])
+
     def test_task_timeout_frees_the_worker_holding_that_task(self, coordinator, registry):
         """The sweep frees an assignee whose registry slot holds the timed-out task, and counts a failure."""
         registry.register("w1", {})

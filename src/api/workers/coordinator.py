@@ -273,8 +273,8 @@ class WorkerCoordinator:
           holds that task or nothing, and the task was not freed this way before in the round: the task goes to
           the tail of the queue and the worker is freed (``complete_task(..., success=False)``), so the dispatch
           that follows can hand the worker the next task. The slot can be empty while the assignment stands: a
-          soft abort naming an unknown id frees the slot without requeueing, and the stale-worker sweep can drop
-          the worker's entry. Freeing then takes nothing back.
+          soft abort naming an unknown id frees the slot without requeueing, and a disconnect then drops the
+          worker's entry while the task stays assigned. Freeing then takes nothing back.
         * It names no task, a finished one, or a task the coordinator has assigned to another worker or to none
           (a late copy of a task the round boundary dropped, a task the sweep took back, another worker's task):
           nothing changes. Freeing there would take back the task the worker holds now, or take the task from
@@ -814,18 +814,22 @@ class WorkerCoordinator:
                     continue
 
                 logger.warning("Worker %s heartbeat timeout — deregistering", worker.worker_id)
-                # If worker had an active task, put it back in the unassigned
-                # queue. Read the snapshot's `active_task_id` *and* the
-                # current registry entry's so we don't lose a task that was
-                # just dispatched (between snapshot and re-check) by an
-                # `assign_task()` call serialized under the same lock.
-                active_task_id = current.active_task_id or worker.active_task_id
-                if active_task_id is not None:
-                    task = self._pending_tasks.get(active_task_id)
-                    if task is not None and not task.completed:
+                # Requeue every unfinished task the coordinator has assigned to
+                # this worker, as juniper-service-core's pool does. The scan runs
+                # under the same lock as `get_next_assignment()`, so a task
+                # dispatched between the stale snapshot and the re-check is
+                # found too. It reads the coordinator's book, not the registry
+                # slot: the two can disagree (a soft abort naming an unknown id
+                # empties the slot and leaves the task assigned), and a task
+                # left assigned to a deregistered worker would wait for the
+                # reassignment sweep, up to 120 s more.
+                for task in self._pending_tasks.values():
+                    if task.assigned_worker_id == worker.worker_id and not task.completed:
                         task.assigned_worker_id = None
-                        self._unassigned_tasks.append(active_task_id)
-                        logger.info("Task %s reassigned to queue (worker %s died)", active_task_id, worker.worker_id)
+                        task.dispatched_at = time.time()
+                        if task.task_id not in self._unassigned_tasks:
+                            self._unassigned_tasks.append(task.task_id)
+                            logger.info("Task %s reassigned to queue (worker %s died)", task.task_id, worker.worker_id)
                 # Deregister inside the same critical section so a concurrent
                 # `get_next_assignment()` cannot land a task on this worker
                 # between the active-task reassignment and the deregister.

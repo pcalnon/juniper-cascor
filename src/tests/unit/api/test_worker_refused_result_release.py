@@ -409,8 +409,8 @@ class TestARefusedResultThatDoesNotNameItsTaskKeepsIt:
 class TestTheReleaseKeysOnTheCoordinatorAndTheSlot:
     """Called directly: the task must be the worker's in the coordinator, and the worker's registry slot must hold it or nothing.
 
-    cascor's coordinator and registry can disagree. A soft abort naming an unknown id, and the stale-worker sweep after
-    it, can empty or drop the worker's slot while the coordinator still assigns it the task: the release frees there,
+    cascor's coordinator and registry can disagree. A soft abort naming an unknown id, and a disconnect after it, can
+    empty or drop the worker's slot while the coordinator still assigns it the task: the release frees there,
     since it takes nothing back. A wrong-worker reject frees nothing (juniper-cascor#793), so the slot keeps its task.
     A soft abort naming another worker's task takes it from that worker, and the slot of a worker that took a second
     task names that task: the release waits
@@ -493,16 +493,29 @@ class TestTheReleaseKeysOnTheCoordinatorAndTheSlot:
         assert coordinator.release_refused_result("w1", second) == 0
         assert (registry.get("w1").active_task_id, coordinator._pending_tasks[second].fast_reclaims, coordinator._unassigned_tasks) == (second, 1, [])
 
-    def test_a_worker_the_registry_dropped_frees_its_task_without_raising(self, registry, coordinator):
-        """After a soft abort naming an unknown id empties w1's slot, the stale-worker sweep drops w1 and requeues nothing
-        (its slot was empty), so t1 stays assigned to a worker the registry no longer has. Its refused result frees t1
-        (nothing to take back), and the dispatch after it hands the unregistered worker nothing."""
+    def test_the_stale_worker_sweep_requeues_a_task_an_emptied_slot_left_assigned(self, registry, coordinator):
+        """A soft abort naming an unknown id empties w1's slot and leaves t1 assigned to it. The stale-worker sweep drops w1
+        and requeues t1 at once, by the coordinator's book (stage 1, row 7), so a refused result naming t1 frees nothing."""
         registry.register("w1", {})
         (first,) = _submit(coordinator, 1)
         assert coordinator.get_next_assignment("w1") is not None
         coordinator.abort_in_flight_result("w1", "not-a-task")
         registry.get("w1").last_heartbeat -= 1000
         coordinator._check_stale_workers()
+        assert (registry.get("w1"), coordinator._pending_tasks[first].assigned_worker_id, coordinator._unassigned_tasks) == (None, None, [first])
+
+        assert coordinator.release_refused_result("w1", first) == 0
+        assert coordinator._unassigned_tasks == [first]
+
+    def test_a_worker_the_registry_dropped_frees_its_task_without_raising(self, registry, coordinator):
+        """After a soft abort naming an unknown id empties w1's slot, w1 disconnects: the disconnect path requeues only the
+        slot's task (none) and drops w1, so t1 stays assigned to a worker the registry no longer has. Its refused result
+        frees t1 (nothing to take back), and the dispatch after it hands the unregistered worker nothing."""
+        registry.register("w1", {})
+        (first,) = _submit(coordinator, 1)
+        assert coordinator.get_next_assignment("w1") is not None
+        coordinator.abort_in_flight_result("w1", "not-a-task")
+        coordinator.handle_worker_disconnect("w1")
         assert (registry.get("w1"), coordinator._pending_tasks[first].assigned_worker_id) == (None, "w1")
 
         assert coordinator.release_refused_result("w1", first) == 1
@@ -520,8 +533,8 @@ class TestTheReleaseKeysOnTheCoordinatorAndTheSlot:
         assert (registry.get("w1").active_task_id, coordinator._pending_tasks[first].assigned_worker_id, coordinator._unassigned_tasks) == (first, "w1", [])
 
     def test_a_task_already_on_the_queue_is_not_queued_twice(self, registry, coordinator):
-        """Built by hand: the stale-worker sweep appends without a membership check, so a task can sit on the queue while it
-        is assigned. The release clears the assignment and frees the worker, and the queue still holds the task once."""
+        """Built by hand: a task that sits on the queue while it is assigned. The release clears the assignment and frees
+        the worker, and the queue still holds the task once."""
         registry.register("w1", {})
         (first,) = _submit(coordinator, 1)
         assert coordinator.get_next_assignment("w1") is not None
