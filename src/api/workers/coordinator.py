@@ -846,7 +846,16 @@ class WorkerCoordinator:
                         task.assigned_worker_id,
                         now - task.dispatched_at,
                     )
-                    self._registry.complete_task(task.assigned_worker_id, success=False)
+                    # Free the assignee only while its registry slot holds THIS task, as in
+                    # juniper-service-core's pool. A worker can hold another task by now (a soft
+                    # abort naming an unknown id empties its slot and the next dispatch fills it),
+                    # and complete_task would clear that task's slot, so the worker would be
+                    # handed a third task while it still computes the second.
+                    assignee = task.assigned_worker_id
+                    reg = self._registry.get(assignee)
+                    if reg is not None and reg.active_task_id == task.task_id:
+                        self._registry.complete_task(assignee, success=False)
                     task.assigned_worker_id = None
                     task.dispatched_at = now
-                    self._unassigned_tasks.append(task.task_id)
+                    if task.task_id not in self._unassigned_tasks:
+                        self._unassigned_tasks.append(task.task_id)

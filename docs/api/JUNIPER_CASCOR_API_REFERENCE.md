@@ -1911,7 +1911,7 @@ Regression pins: `src/tests/unit/api/test_worker_coordinator.py` — `TestSubmit
 | Clean WebSocket close, including mid-binary-frame | `handle_worker_disconnect` | `registry.deregister` + `unregister_send_callback` (the worker is gone, so there is no busy slot to free) | Closed | `Task <id> requeued after worker <w> disconnect` |
 | `task_assign` never delivered — `send_json` / `send_bytes` raised after `get_next_assignment` already marked the task assigned | `requeue_after_dispatch_failure` | `complete_task(..., success=False)` | Usually still open | `Task <id> requeued after dispatch send failure to worker <w>` |
 | Heartbeat / stale worker (CONC-10) | `_check_stale_workers` | `registry.deregister` | Closed by monitor | After `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` (default **30s**) |
-| Orphaned assignment fallback | `_check_task_timeouts` | `complete_task(..., success=False)` | n/a | After `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` (default **120s**) |
+| Orphaned assignment fallback | `_check_task_timeouts` | `complete_task(..., success=False)`, only while the worker's registry slot still holds this task (a slot that holds another task is left alone); the task is queued at most once | n/a | After `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` (default **120s**) |
 
 All four immediate paths do the same three things to the pending task — clear `assigned_worker_id`, refresh `dispatched_at`, append the `task_id` to `_unassigned_tasks` — and all four are no-ops when the task is already completed or already queued, so a double-fire cannot double-enqueue.
 
