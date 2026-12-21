@@ -215,6 +215,11 @@ class TestWorkerRegistry:
         assert removed is not None
         assert registry.worker_count == 0
 
+    def test_heartbeat_timeout_is_public(self):
+        """The coordinator's stale-worker re-check reads the timeout through a public property (migration plan row 17)."""
+        assert WorkerRegistry().heartbeat_timeout == 30.0
+        assert WorkerRegistry(heartbeat_timeout=12.5).heartbeat_timeout == 12.5
+
     def test_deregister_nonexistent(self):
         """Deregistering a non-existent worker returns None."""
         registry = WorkerRegistry()

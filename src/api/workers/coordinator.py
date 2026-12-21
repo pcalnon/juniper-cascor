@@ -809,7 +809,7 @@ class WorkerCoordinator:
                 current = self._registry.get(worker.worker_id)
                 if current is None:
                     continue
-                if current.is_alive(self._registry._heartbeat_timeout):
+                if current.is_alive(self._registry.heartbeat_timeout):
                     logger.debug("Worker %s recovered (heartbeat received since stale snapshot) — skipping deregister", worker.worker_id)
                     continue
 

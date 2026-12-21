@@ -80,6 +80,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`WorkerRegistry.heartbeat_timeout` is a public, read-only property, and the coordinator reads it** instead of the
+  private `_heartbeat_timeout` attribute in its stale-worker re-check. No behavior changes. Stage 1, row 17 of
+  juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`, matching
+  juniper-service-core's registry (the Overtoad's ruling Q2 of 2026-12-20). `test_worker_registry.py` pins the
+  property's value.
+
 - **`CI — juniper-cascor-model` runs on every PR, and its new `Model required checks` is a required context.** Owner
   ruling of 2026-11-16. `Test (Python 3.12)` caught #687's drift on 2026-09-24, but no ruleset required it, so the PR
   merged and `main` stayed red for seven weeks. Requiring `Test (Python 3.12)` itself would have stalled every other
