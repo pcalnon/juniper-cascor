@@ -133,6 +133,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The stale-worker sweep requeues every task the coordinator assigned to the dead worker (behavior change).**
+  `_check_stale_workers` requeued only the task named by the worker's registry slot. cascor's coordinator and registry
+  can disagree: after a soft abort naming an unknown id the slot is empty while the coordinator still assigns the task
+  to the worker, so the task stayed on a deregistered worker until the reassignment sweep (up to 120 s more); and after
+  a soft abort that took the worker's task for another worker, the slot still named it, so the sweep took it back from
+  the worker the coordinator gave it to. The sweep now requeues every unfinished task the coordinator has assigned to
+  the worker, each at most once, and nothing else, as juniper-service-core's pool does. Stage 1, row 7 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's ruling Q2 of
+  2026-12-20).
+  - **Tests**: `test_worker_refused_result_release.py`'s dropped-worker case, which pinned the task left on the swept
+    worker, now drops the worker through the disconnect path (which still requeues only the slot's task), and a new
+    case pins the sweep's requeue; `test_worker_coordinator.py` pins that the sweep leaves another worker's task with
+    it. Both new cases fail on the old sweep. `docs/REFERENCE.md` and `docs/api/JUNIPER_CASCOR_API_REFERENCE.md`
+    describe it.
+
 - **The reassignment sweep frees a worker only while it holds the timed-out task, and queues the task once (behavior
   change).** `_check_task_timeouts` called `complete_task` on a timed-out task's assignee whatever its registry slot
   held, and appended the task to the queue without checking it. A worker whose slot was emptied (a soft abort naming
