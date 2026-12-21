@@ -29,10 +29,11 @@ logger = logging.getLogger("juniper_cascor.api.workers.coordinator")
 # collection budget. Small enough to be responsive, large enough to be cheap.
 _RESULT_COLLECTION_POLL_INTERVAL = 1.0
 
-# R53-F1 (flood-4 rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool): how many times one task
-# may be freed and requeued in a round after a refused result (WorkerCoordinator.release_refused_result).
-# A result that is refused every time would otherwise go back to the same worker the moment it is refused,
-# for as long as the round lasts. Past the cap the worker keeps the task until the reassignment sweep.
+# R53-F1 (flood-4 rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool) and juniper-cascor#792: how
+# many times one task may be freed and requeued in a round after a refused result, whether the stream refused
+# it (WorkerCoordinator.release_refused_result) or submit_result rejected it (_reject_and_requeue_task). A
+# result that is refused every time would otherwise go back to the same worker the moment it is refused, for
+# as long as the round lasts. Past the cap the worker keeps the task until the reassignment sweep.
 _MAX_FAST_RECLAIMS = 1
 
 
@@ -41,8 +42,8 @@ class PendingTask:
     """A task that has been dispatched but not yet completed.
 
     ``fast_reclaims`` counts the times this task was freed and requeued after a refused result
-    (:meth:`WorkerCoordinator.release_refused_result`). Every task a round submits starts at 0, so the
-    count is per task per round.
+    (:meth:`WorkerCoordinator.release_refused_result`) or a rejected one (``_reject_and_requeue_task``). Every
+    task a round submits starts at 0, so the count is per task per round.
     """
 
     task_id: str
@@ -289,9 +290,9 @@ class WorkerCoordinator:
         a new round or :meth:`cancel_round`, whichever comes first. A worker whose registry slot names a task the
         coordinator has since given to another worker (after a soft abort that named that task) is freed by none of
         the three, here as before; its disconnect frees it. :meth:`submit_result` does not call this. The soft
-        result-frame aborts (:meth:`abort_in_flight_result`) and the schema / tensor rejects
-        (``_reject_and_requeue_task``) keep their own requeue, which is neither keyed to the worker's own task nor
-        capped.
+        result-frame aborts (:meth:`abort_in_flight_result`) keep their own requeue, which is neither keyed to the
+        worker's own task nor capped. The schema / tensor rejects (``_reject_and_requeue_task``) share this cap:
+        one fast requeue per task per round, whichever path spends it.
 
         Returns:
             The number of tasks requeued: 1, or 0 when nothing changed.
@@ -634,14 +635,25 @@ class WorkerCoordinator:
             return True
 
     def _reject_and_requeue_task(self, task: PendingTask, worker_id: str) -> None:
-        """Free the worker and immediately requeue a rejected assigned task.
+        """Free the worker and immediately requeue a rejected assigned task, once per task per round.
 
         Called under ``self._lock`` from ``submit_result`` when schema or
         tensor validation fails. Without this, ``complete_task`` frees the
         worker but leaves ``task.assigned_worker_id`` set — so the task sits
         orphaned until ``_check_task_timeouts`` fires after
         ``_task_reassignment_timeout`` (default 120s).
+
+        Capped like R53-F1's release (juniper-cascor#792): these rejects are
+        deterministic, and the requeued task carries the same seed and
+        tensors, so a worker recomputes the same refused result. Once the task
+        has been freed this way (or by :meth:`release_refused_result`) in the
+        round, a further reject leaves it with its worker, which stays busy,
+        until the reassignment sweep, a new round or :meth:`cancel_round`.
         """
+        if task.fast_reclaims >= _MAX_FAST_RECLAIMS:
+            logger.warning("Task %s rejected again from worker %s — it stays assigned until the reassignment sweep", task.task_id, worker_id)
+            return
+        task.fast_reclaims += 1
         self._registry.complete_task(worker_id, success=False)
         if task.completed:
             return

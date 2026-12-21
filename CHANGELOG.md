@@ -139,6 +139,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rejected worker result is requeued once per task per round, not without limit (juniper-cascor#792, behavior
+  change).** `submit_result`'s schema, weightless-success and tensor rejects freed the worker and put the task straight
+  back on the queue every time. They are deterministic: the requeued task carries the same `candidate_seed` and round
+  tensors, so the worker returned the same result, it was rejected again, and the task cycled until the next round or
+  `cancel_round`, keeping a worker busy and the remote round waiting for its whole collection budget.
+  `_reject_and_requeue_task` now takes R53-F1's shape and shares its counter: it frees and requeues only while
+  `PendingTask.fast_reclaims` is below `_MAX_FAST_RECLAIMS` (1), and a further reject leaves the task with its worker
+  until the reassignment sweep (`JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT`, 120 s by default), a new
+  round or `cancel_round`. A task the over-32 refusal already requeued in the round is not requeued again by a reject.
+  The other tasks of the round still go out and complete. Stage 1 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's ruling Q7 of
+  2026-12-20: a cap in both pools; juniper-service-core's follows in stage 2).
+  - **Tests**: `test_worker_refused_result_release.py`'s new `TestARejectedResultIsRequeuedOncePerRound` (5 cases)
+    drives the real message loop. A result rejected every time (weights above 100, NaN, a weightless success) comes
+    back once and then waits for the sweep; with three tasks, the two others are accepted and the rejected one stays
+    put; and the cap is shared with the over-32 refusal. All five fail on the old coordinator.
+    `docs/REFERENCE.md`, `docs/api/JUNIPER_CASCOR_API_REFERENCE.md` and `docs/testing/REFERENCE.md` describe it, and
+    no longer say that the weightless-success reject does not requeue (it has requeued through
+    `_reject_and_requeue_task` since before this change).
+
 - **The stale-worker sweep requeues every task the coordinator assigned to the dead worker (behavior change).**
   `_check_stale_workers` requeued only the task named by the worker's registry slot. cascor's coordinator and registry
   can disagree: after a soft abort naming an unknown id the slot is empty while the coordinator still assigns the task

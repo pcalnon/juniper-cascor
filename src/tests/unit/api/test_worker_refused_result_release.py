@@ -13,10 +13,10 @@ Everything else leaves the worker on its task until the reassignment sweep (120 
 ``cancel_round``, as before: a result that names no task (no ``task_id``, or ``null``; ``submit_result`` does not
 call the release), an id of no task (garbled, falsy or unhashable), another task (a late copy of a dropped task, a
 finished task, another worker's task), a task whose worker's registry slot holds a different task, and a second
-refusal of the same task in the round. The soft result-frame aborts, the schema and tensor rejects, the sweep, the
-disconnect path and the refusal of a ``tensor_manifest`` that is not an object keep their own behavior
-(juniper-cascor#792; juniper-cascor-worker#245); some tests use them to build the states the release meets. The
-wrong-worker reject frees nothing (juniper-cascor#793).
+refusal of the same task in the round. The soft result-frame aborts, the sweep, the disconnect path and the refusal of
+a ``tensor_manifest`` that is not an object keep their own behavior (juniper-cascor-worker#245); some tests use them to
+build the states the release meets. The wrong-worker reject frees nothing (juniper-cascor#793). The schema and tensor
+rejects in ``submit_result`` share the release's cap (juniper-cascor#792): one fast requeue per task per round.
 
 The sweep is driven by moving a task's ``dispatched_at`` back and calling ``_check_task_timeouts``, never by waiting.
 """
@@ -266,6 +266,77 @@ class TestARefusedResultNamingItsTaskFreesTheWorker:
         soft_abort_error, *refusals = _errors(sent)
         assert soft_abort_error.startswith("Invalid binary frame for weights")
         assert refusals == [TOO_MANY_ERROR, TOO_MANY_ERROR]
+
+
+def _rejected(task_id, trigger):
+    """A result ``submit_result`` rejects whatever the retry: the validation rejects of juniper-cascor#792."""
+    if trigger == "weightless":
+        return [_result(task_id, manifest={})]
+    value = 500.0 if trigger == "magnitude" else float("nan")
+    return [_result(task_id), {"bytes": BinaryFrame.encode(np.full(4, value, dtype=np.float32))}]
+
+
+@pytest.mark.unit
+class TestARejectedResultIsRequeuedOncePerRound:
+    """juniper-cascor#792: a result ``submit_result`` rejects is freed and requeued once per task per round, like R53-F1.
+
+    The requeued task carries the same seed and tensors, so the worker returns the same result and it is rejected again.
+    The second reject leaves the task with its worker until the reassignment sweep, a new round or ``cancel_round``.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("trigger", ["magnitude", "nan", "weightless"])
+    async def test_a_result_rejected_every_time_comes_back_once_then_waits_for_the_sweep(self, registry, coordinator, trigger):
+        registry.register("w1", {})
+        (first,) = _submit(coordinator, 1)
+        seen: list[dict] = []
+
+        sent = await _run(
+            registry,
+            coordinator,
+            [
+                *_rejected(first, trigger),  # the one fast requeue: handed straight back
+                *_rejected(first, trigger),  # the cap: the worker keeps it
+                *_rejected(first, trigger),
+                HEARTBEAT,  # still busy, so the heartbeat dispatches nothing
+                lambda: seen.append(_state(registry, coordinator)),
+                _sweep(coordinator, first),  # the sweep frees it
+                HEARTBEAT,  # idle again: the task goes out once more
+                lambda: seen.append(_state(registry, coordinator)),
+            ],
+        )
+
+        kept, swept = seen
+        assert kept == {"active": first, "failed": 1, "completed": 0, "queued": [], "assignees": {first: "w1"}, "fast_reclaims": {first: 1}}
+        assert (swept["active"], swept["failed"]) == (first, 2)
+        assert _assigned(sent) == [first, first, first]
+        assert _acks(sent) == [{"type": "result_ack", "task_id": first, "status": "rejected"}] * 3
+
+    @pytest.mark.asyncio
+    async def test_the_rest_of_the_round_goes_out_and_completes(self, registry, coordinator):
+        """t1 is always rejected: it goes to the tail once, t2 and t3 are computed and accepted, and t1 then stays put."""
+        registry.register("w1", {})
+        first, second, third = _submit(coordinator, 3)
+
+        def result_for_the_held_task():
+            return _result(registry.get("w1").active_task_id)
+
+        sent = await _run(registry, coordinator, [*_rejected(first, "magnitude"), result_for_the_held_task, _weights(), result_for_the_held_task, _weights(), *_rejected(first, "magnitude"), HEARTBEAT])
+
+        assert _assigned(sent) == [first, second, third, first]
+        assert sorted(coordinator._results) == sorted([second, third])
+        assert (registry.get("w1").active_task_id, coordinator._unassigned_tasks, coordinator._pending_tasks[first].fast_reclaims) == (first, [], 1)
+
+    @pytest.mark.asyncio
+    async def test_the_cap_is_shared_with_the_stream_refusal(self, registry, coordinator):
+        """A task the over-32 refusal already requeued once this round is not requeued again by a rejected result."""
+        registry.register("w1", {})
+        (first,) = _submit(coordinator, 1)
+
+        sent = await _run(registry, coordinator, [_refused(first), *_rejected(first, "magnitude"), HEARTBEAT])
+
+        assert _assigned(sent) == [first, first]
+        assert _state(registry, coordinator) == {"active": first, "failed": 1, "completed": 0, "queued": [], "assignees": {first: "w1"}, "fast_reclaims": {first: 1}}
 
 
 @pytest.mark.unit
