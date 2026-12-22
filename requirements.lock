@@ -23,17 +23,17 @@ contourpy==1.4.0
     # via matplotlib
 cuda-bindings==13.5.1
     # via torch
-cuda-pathfinder==1.9.1
+cuda-pathfinder==1.10.1
     # via cuda-bindings
 cuda-toolkit==13.2.2
     # via torch
 cycler==0.12.1
     # via matplotlib
-fastapi==0.168.0
+fastapi==0.168.4
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
-filelock==4.5.3
+filelock==4.7.0
     # via torch
 fonttools==4.69.1
     # via matplotlib
@@ -126,13 +126,13 @@ nvidia-nvshmem-cu13==3.7.2
     # via torch
 nvidia-nvtx==13.2.86
     # via cuda-toolkit
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via fastapi
 packaging==26.4
     # via matplotlib
 pillow==13.0.0
     # via matplotlib
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via juniper-cascor (pyproject.toml)
 pydantic==2.14.4
     # via
@@ -149,7 +149,7 @@ pydantic-settings==2.16.4
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via matplotlib
 python-dateutil==4.0.0
     # via matplotlib
@@ -159,7 +159,7 @@ python-dotenv==1.2.4
     #   juniper-data
     #   pydantic-settings
     #   uvicorn
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   juniper-cascor (pyproject.toml)
     #   uvicorn
@@ -169,7 +169,7 @@ sentry-sdk==3.1.0
     # via juniper-cascor (pyproject.toml)
 setuptools==84.2.1
     # via torch
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   juniper-cascor (pyproject.toml)
     #   fastapi
@@ -195,12 +195,12 @@ typing-inspection==0.4.5
     #   pydantic-settings
 tzdata==2026.6
     # via python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   juniper-data-client
     #   requests
     #   sentry-sdk
-uvicorn==0.57.0
+uvicorn==0.58.0
     # via juniper-cascor (pyproject.toml)
 uvloop==0.24.0
     # via uvicorn
