@@ -119,7 +119,7 @@ _JUNIPER_CASCOR_API_REMOTE_WORKERS_HEARTBEAT_TIMEOUT_DEFAULT: float = _JUNIPER_C
 _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT: float = 120.0
 _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT_DEFAULT: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT
 
-_JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT: str = "own"
+_JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT: str = "shared"
 _JUNIPER_CASCOR_API_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE_DEFAULT: int = 100 * 1024 * 1024
 
 # Worker Security (Phase 4) defaults
@@ -588,9 +588,10 @@ class Settings(BaseSettings):
     # Remote WebSocket worker configuration
     remote_workers_heartbeat_timeout: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_HEARTBEAT_TIMEOUT_DEFAULT
     remote_workers_task_reassignment_timeout: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT_DEFAULT
-    # Which pool serves /ws/v1/workers (stage 3 of juniper-ml's
-    # JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md): "own" is cascor's
-    # api.workers pool, "shared" juniper-service-core's through api.workers.shared_pool.
+    # Which pool serves /ws/v1/workers (stages 3 and 4 of juniper-ml's
+    # JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md): "shared", the default since
+    # stage 4, is juniper-service-core's through api.workers.shared_pool; "own" is cascor's api.workers pool
+    # and the rollback until stage 5 deletes it.
     remote_workers_pool: Literal["own", "shared"] = _JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT
     # The most bytes one result's tensor frames may add up to (ruling Q5). Read by the shared pool only;
     # cascor's own pool bounds each frame and their count, not their sum.

@@ -151,7 +151,7 @@ Metrics nuance:
 | `JUNIPER_WS_HEARTBEAT_PONG_TIMEOUT_SEC` | `10` | Training/control pong/liveness window before heartbeat close (same `AliasChoices` binding). |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` | `30.0` | Worker heartbeat stale timeout (CONC-10 reap). |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | `120.0` | Fallback reassignment for orphaned in-flight tasks. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout, and so does a task's first refusal in a round for an over-32-entry `tensor_manifest` that names the worker's own task — reaching it means none of them fired. |
-| `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` | `own` | Pool serving `/ws/v1/workers`: `own` (cascor's) or `shared` (juniper-service-core's, behind `api.workers.shared_pool`). `own` is the rollback. |
+| `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` | `shared` | Pool serving `/ws/v1/workers`: `own` (cascor's) or `shared` (juniper-service-core's, behind `api.workers.shared_pool`). `own` is the rollback. |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` | `104857600` | Most bytes one result's tensor frames may add up to. `shared` pool only. |
 | `JUNIPER_CASCOR_AUTO_START_DATA_SERVICE` / `_CANOPY` | `false` | Local companion auto-start; a failed health probe terminates the subprocess and clears `_active_services` (see troubleshooting). |
 
