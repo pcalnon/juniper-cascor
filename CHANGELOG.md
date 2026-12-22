@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared` serves `/ws/v1/workers` from juniper-service-core's worker pool.**
+  The default, `own`, keeps cascor's pool and changes nothing. Stage 3 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `src/api/workers/shared_pool.py`
+  adapts cascor's task and result format to service-core's coordinator (`CascorWorkerTaskProtocol`), keeps the
+  cascade's `submit_tasks` / `collect_results` calls as they are, and keeps cascor's admission cap and `"workers"`
+  bucket. The wire does not change, so no juniper-cascor-worker release is needed. Under `shared`, one result's
+  frames may not sum past `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` (100 MiB by default), and a few
+  malformed-result paths answer as the plan's rulings set (`docs/REFERENCE.md` § Remote Worker System Reference).
+  The `juniper-service-core` floor moves to `>=0.8.0,<0.9.0`, and both locks pin 0.8.0.
 - **`util/run_tests.py` runs any subset of the tests locally, with the commands CI runs.** It is a thin spec over the
   shared engine, `juniper_ci_tools.run_tests` in juniper-ci-tools 0.10.1: step 5 of § 4.3 of juniper-ml's
   `notes/JUNIPER_2026-11-26_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-EXTRACTION-PROPOSAL.md`. It reads the twelve pytest

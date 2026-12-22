@@ -398,6 +398,14 @@ Distributed candidate training via WebSocket workers.
 - **Round cancellation** -- `cancel_round` captures every worker still holding an in-flight assignment **before** clearing the coordinator maps, then calls `registry.complete_task(worker_id, success=False)` for each. Without that release the worker stays busy forever: `assign_task` keeps returning `False`, `get_next_assignment` refuses it work, and `_check_task_timeouts` cannot help because pending tracking is already gone.
 - Details: [`docs/api/JUNIPER_CASCOR_API_REFERENCE.md`](../docs/api/JUNIPER_CASCOR_API_REFERENCE.md) § WS `/ws/v1/workers`.
 
+**The shared pool** (`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared`; the default `own` is everything above). Stage 3 of juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `/ws/v1/workers` is served by juniper-service-core's registry, coordinator and stream (`juniper-service-core>=0.8.0`) through `api.workers.shared_pool`. Setting `own` back is the rollback; no release is needed.
+
+- The wire does not change. `CascorWorkerTaskProtocol` builds the same `task_assign` envelope and frames and runs the same result checks (schema, frame decode, weightless success, `validate_tensors`), so any juniper-cascor-worker that works against `own` works against `shared`.
+- The cascade's calls do not change: `SharedPoolCoordinator.submit_tasks(round_id, tasks, tensors)` and `collect_results(timeout)` keep cascor's shape, and each `TaskResult.round_id` is the round of the task the coordinator dispatched.
+- Kept from cascor: the global admission cap (`WorkerAdmission` over `WebSocketManager.try_admit`), the `"workers"` bucket and channel, the rate limiter, audit logger and worker metrics, the `/v1/workers` routes and the Prometheus bridge.
+- What differs, each by the plan's rulings: a frame that does not decode, and a `tensor_manifest` that is not an object, are rejected results (`result_ack` `rejected`), requeued once per task per round like every reject (rows 1 and 13); a text frame where a tensor frame belongs, or a frame over 100 MB, is released keyed and capped like the over-32 refusal, so an id-less or late one frees nothing (row 4); one result's frames may not sum past `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` (100 MiB; row 12); a disconnect requeues every task the coordinator assigned to the worker (row 8); the anomaly detector is service-core's (`score` for `correlation`, row 16); refusal texts differ (row 21).
+- `src/tests/unit/api/test_worker_pool_switch.py` drives `/ws/v1/workers` through `create_app` under both values, with the ruled differences asserted per pool.
+
 ---
 
 ---
