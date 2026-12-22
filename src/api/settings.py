@@ -4,7 +4,7 @@ import logging
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import AliasChoices, Field, field_validator, model_validator
@@ -118,6 +118,9 @@ _JUNIPER_CASCOR_API_REMOTE_WORKERS_HEARTBEAT_TIMEOUT_DEFAULT: float = _JUNIPER_C
 
 _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT: float = 120.0
 _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT_DEFAULT: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT
+
+_JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT: str = "own"
+_JUNIPER_CASCOR_API_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE_DEFAULT: int = 100 * 1024 * 1024
 
 # Worker Security (Phase 4) defaults
 _JUNIPER_CASCOR_API_WORKER_RATE_LIMIT_ENABLED_DEFAULT: bool = False
@@ -585,6 +588,13 @@ class Settings(BaseSettings):
     # Remote WebSocket worker configuration
     remote_workers_heartbeat_timeout: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_HEARTBEAT_TIMEOUT_DEFAULT
     remote_workers_task_reassignment_timeout: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT_DEFAULT
+    # Which pool serves /ws/v1/workers (stage 3 of juniper-ml's
+    # JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md): "own" is cascor's
+    # api.workers pool, "shared" juniper-service-core's through api.workers.shared_pool.
+    remote_workers_pool: Literal["own", "shared"] = _JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT
+    # The most bytes one result's tensor frames may add up to (ruling Q5). Read by the shared pool only;
+    # cascor's own pool bounds each frame and their count, not their sum.
+    remote_workers_max_total_binary_size: int = Field(default=_JUNIPER_CASCOR_API_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE_DEFAULT, gt=0)
 
     # Worker Security (Phase 4) — all disabled by default for zero behavior change
     worker_rate_limit_enabled: bool = _JUNIPER_CASCOR_API_WORKER_RATE_LIMIT_ENABLED_DEFAULT

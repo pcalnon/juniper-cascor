@@ -122,8 +122,12 @@ dependencies = [
     # 2026-11-09): FailedAuthThrottle's Retry-After rounds up instead of
     # truncating. cascor's own APIKeyAuth and FailedAuthThrottle are its
     # copies in src/api/security.py, fixed by #689, #710 and #757, so this
-    # floor is consistency with the lock and the siblings.
-    "juniper-service-core>=0.7.2,<0.8.0",
+    # floor is consistency with the lock and the siblings. Floor 0.8.0
+    # (PyPI, 2026-12-21): JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared serves
+    # /ws/v1/workers from service-core's worker pool, which needs 0.8.0's
+    # admission hook, endpoint name, total-byte budget and RoundResult
+    # (src/api/workers/shared_pool.py).
+    "juniper-service-core>=0.8.0,<0.9.0",
 ]
 
 [project.optional-dependencies]
