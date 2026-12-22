@@ -923,6 +923,13 @@ jobs:
           #
           # Tracking note: when adding/removing IDs, also update
           # juniper-cascor-worker's analogous block (kept in sync).
+          #
+          # CVE-2026-137940  pillow 13.0.0 ImageMath DIV_I / MOD_I: INT32_MIN / -1 traps
+          # (SIGFPE) on a crafted mode-I TIFF. No fixed pillow exists (13.0.0 is the latest
+          # release, 2026-10-16). cascor never imports pillow; matplotlib pulls it in to write
+          # plots and never runs ImageMath on untrusted images. Remove this ignore once a
+          # fixed pillow ships and the locks move to it. Not in juniper-cascor-worker's block:
+          # the torch IDs above are the ones kept in sync.
           # ──────────────────────────────────────────────────────────────────────
           pip-audit -r reports/security/pip-freeze.txt --strict --desc on \
             --ignore-vuln PYSEC-2025-189 \
@@ -940,6 +947,7 @@ jobs:
             --ignore-vuln CVE-2025-2149 \
             --ignore-vuln CVE-2025-2998 \
             --ignore-vuln CVE-2025-3000 \
+            --ignore-vuln CVE-2026-137940 \
             || (echo "::error::Critical/High vulnerabilities found in dependencies" && exit 1)
 
       - name: Install the Gitleaks self-test's tools
