@@ -7,10 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`/ws/v1/workers` is served by juniper-service-core's worker pool by default.**
+  `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` defaults to `shared`, was `own`: stage 4 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`. The wire does not change, so
+  every juniper-cascor-worker that works against `own` works against `shared`. **Rollback: set
+  `JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own`**, a configuration change; no release is needed. The differences `shared`
+  brings are the plan's rulings, listed in `docs/REFERENCE.md` § Remote Worker System Reference. `own` stays until
+  stage 5 deletes it.
+
 ### Added
 
 - **`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared` serves `/ws/v1/workers` from juniper-service-core's worker pool.**
-  The default, `own`, keeps cascor's pool and changes nothing. Stage 3 of juniper-ml's
+  Stage 4 (under Changed above) makes it the default. Stage 3 of juniper-ml's
   `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `src/api/workers/shared_pool.py`
   adapts cascor's task and result format to service-core's coordinator (`CascorWorkerTaskProtocol`), keeps the
   cascade's `submit_tasks` / `collect_results` calls as they are, and keeps cascor's admission cap and `"workers"`

@@ -1,4 +1,4 @@
-"""``/ws/v1/workers`` under both values of ``JUNIPER_CASCOR_REMOTE_WORKERS_POOL`` (worker-pool migration, stage 3).
+"""``/ws/v1/workers`` under both values of ``JUNIPER_CASCOR_REMOTE_WORKERS_POOL`` (worker-pool migration, stages 3 and 4).
 
 Each case drives the real app (``create_app`` with its lifespan) through Starlette's ``TestClient``, as a
 juniper-cascor-worker would: register, take a ``task_assign`` and its tensor frames, send a ``task_result``
@@ -233,3 +233,16 @@ def test_both_pools_send_a_worker_the_same_assignment():
         msg.pop("task_id")
         sent[pool] = (msg, frames)
     assert sent["own"] == sent["shared"]
+
+
+@pytest.mark.unit
+def test_an_app_built_without_the_switch_serves_the_shared_pool(monkeypatch):
+    """Stage 4 of the plan: ``shared`` is the default, and ``own`` is reached only by asking for it (the rollback)."""
+    from api.workers.shared_pool import SharedPoolCoordinator
+
+    monkeypatch.delenv("JUNIPER_CASCOR_REMOTE_WORKERS_POOL", raising=False)
+    with TestClient(create_app(Settings(auto_start=False))) as client:
+        assert isinstance(client.app.state.worker_coordinator, SharedPoolCoordinator)
+    monkeypatch.setenv("JUNIPER_CASCOR_REMOTE_WORKERS_POOL", "own")
+    with TestClient(create_app(Settings(auto_start=False))) as client:
+        assert not isinstance(client.app.state.worker_coordinator, SharedPoolCoordinator)

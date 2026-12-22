@@ -177,7 +177,7 @@ pre-commit install                                   # Install hooks
 | **Remote Workers** | | |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` | Worker heartbeat stale timeout, seconds (CONC-10 reap) | `30.0` |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | Fallback reassignment for orphaned in-flight tasks, seconds. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout, and so does a task's first refusal in a round for an over-32-entry `tensor_manifest` naming the worker's own task (`release_refused_result`) -- reaching it means none of them fired. | `120.0` |
-| `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` | Pool serving `/ws/v1/workers`: `own` (cascor's) or `shared` (juniper-service-core's; `docs/REFERENCE.md` § Remote Worker System Reference) | `own` |
+| `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` | Pool serving `/ws/v1/workers`: `own` (cascor's) or `shared` (juniper-service-core's, the default; `docs/REFERENCE.md` § Remote Worker System Reference). `own` is the rollback | `shared` |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` | Most bytes one result's frames may sum to (`shared` pool only) | `104857600` |
 | **Legacy / Integration** | | |
 | `CASCOR_LOG_LEVEL` | Override log level at runtime | `INFO` |
