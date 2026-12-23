@@ -29,10 +29,11 @@ logger = logging.getLogger("juniper_cascor.api.workers.coordinator")
 # collection budget. Small enough to be responsive, large enough to be cheap.
 _RESULT_COLLECTION_POLL_INTERVAL = 1.0
 
-# R53-F1 (flood-4 rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool): how many times one task
-# may be freed and requeued in a round after a refused result (WorkerCoordinator.release_refused_result).
-# A result that is refused every time would otherwise go back to the same worker the moment it is refused,
-# for as long as the round lasts. Past the cap the worker keeps the task until the reassignment sweep.
+# R53-F1 (flood-4 rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool) and juniper-cascor#792: how
+# many times one task may be freed and requeued in a round after a refused result, whether the stream refused
+# it (WorkerCoordinator.release_refused_result) or submit_result rejected it (_reject_and_requeue_task). A
+# result that is refused every time would otherwise go back to the same worker the moment it is refused, for
+# as long as the round lasts. Past the cap the worker keeps the task until the reassignment sweep.
 _MAX_FAST_RECLAIMS = 1
 
 
@@ -41,8 +42,8 @@ class PendingTask:
     """A task that has been dispatched but not yet completed.
 
     ``fast_reclaims`` counts the times this task was freed and requeued after a refused result
-    (:meth:`WorkerCoordinator.release_refused_result`). Every task a round submits starts at 0, so the
-    count is per task per round.
+    (:meth:`WorkerCoordinator.release_refused_result`) or a rejected one (``_reject_and_requeue_task``). Every
+    task a round submits starts at 0, so the count is per task per round.
     """
 
     task_id: str
@@ -273,8 +274,8 @@ class WorkerCoordinator:
           holds that task or nothing, and the task was not freed this way before in the round: the task goes to
           the tail of the queue and the worker is freed (``complete_task(..., success=False)``), so the dispatch
           that follows can hand the worker the next task. The slot can be empty while the assignment stands: a
-          soft abort naming an unknown id, or a wrong-worker reject, frees the slot without requeueing, and the
-          stale-worker sweep can drop the worker's entry. Freeing then takes nothing back.
+          soft abort naming an unknown id frees the slot without requeueing, and a disconnect then drops the
+          worker's entry while the task stays assigned. Freeing then takes nothing back.
         * It names no task, a finished one, or a task the coordinator has assigned to another worker or to none
           (a late copy of a task the round boundary dropped, a task the sweep took back, another worker's task):
           nothing changes. Freeing there would take back the task the worker holds now, or take the task from
@@ -289,9 +290,9 @@ class WorkerCoordinator:
         a new round or :meth:`cancel_round`, whichever comes first. A worker whose registry slot names a task the
         coordinator has since given to another worker (after a soft abort that named that task) is freed by none of
         the three, here as before; its disconnect frees it. :meth:`submit_result` does not call this. The soft
-        result-frame aborts (:meth:`abort_in_flight_result`) and the schema / tensor rejects
-        (``_reject_and_requeue_task``) keep their own requeue, which is neither keyed to the worker's own task nor
-        capped.
+        result-frame aborts (:meth:`abort_in_flight_result`) keep their own requeue, which is neither keyed to the
+        worker's own task nor capped. The schema / tensor rejects (``_reject_and_requeue_task``) share this cap:
+        one fast requeue per task per round, whichever path spends it.
 
         Returns:
             The number of tasks requeued: 1, or 0 when nothing changed.
@@ -524,9 +525,8 @@ class WorkerCoordinator:
             # Ownership: only the currently assigned worker may submit.
             # Reject the unassigned (pre-dispatch / post-requeue) window so a
             # peer that merely knows ``task_id`` cannot complete work it was
-            # never given. Wrong-worker rejects also free the submitter's
-            # busy slot; unassigned rejects must not wipe an unrelated
-            # active assignment on the submitter.
+            # never given. Neither reject frees anything: the submitter's
+            # registry slot may hold the task it was handed since.
             if task.assigned_worker_id is None:
                 logger.warning("Result for unassigned task %s from worker %s — rejected", task_id, worker_id)
                 return False
@@ -537,16 +537,13 @@ class WorkerCoordinator:
                     worker_id,
                     task.assigned_worker_id,
                 )
-                # Deliberately frees the submitter WITHOUT requeueing — the odd
-                # one out among this method's rejects. The schema / weightless-
-                # success / tensor rejects below all call
-                # ``_reject_and_requeue_task`` because the *assignee itself*
-                # returned something unusable, so the task is genuinely up for
-                # grabs. Here the task is still validly assigned to a different,
-                # live worker: requeueing would let any peer that merely knows
-                # ``task_id`` yank an in-flight assignment away from its real
-                # owner. Only the bogus submitter's own busy slot is released.
-                self._registry.complete_task(worker_id, success=False)
+                # Frees nothing and requeues nothing (juniper-cascor#793, as in
+                # juniper-service-core's pool). The task is validly assigned to
+                # another live worker, so requeueing would let any peer that
+                # merely knows ``task_id`` take it from its owner. Freeing the
+                # submitter is wrong too: a late valid result for a task the
+                # sweep took back arrives while the submitter computes its next
+                # task, and ``complete_task`` would empty that task's slot.
                 return False
 
             # Validate against schema (Section 12.7 rules 1, 3)
@@ -638,14 +635,25 @@ class WorkerCoordinator:
             return True
 
     def _reject_and_requeue_task(self, task: PendingTask, worker_id: str) -> None:
-        """Free the worker and immediately requeue a rejected assigned task.
+        """Free the worker and immediately requeue a rejected assigned task, once per task per round.
 
         Called under ``self._lock`` from ``submit_result`` when schema or
         tensor validation fails. Without this, ``complete_task`` frees the
         worker but leaves ``task.assigned_worker_id`` set — so the task sits
         orphaned until ``_check_task_timeouts`` fires after
         ``_task_reassignment_timeout`` (default 120s).
+
+        Capped like R53-F1's release (juniper-cascor#792): these rejects are
+        deterministic, and the requeued task carries the same seed and
+        tensors, so a worker recomputes the same refused result. Once the task
+        has been freed this way (or by :meth:`release_refused_result`) in the
+        round, a further reject leaves it with its worker, which stays busy,
+        until the reassignment sweep, a new round or :meth:`cancel_round`.
         """
+        if task.fast_reclaims >= _MAX_FAST_RECLAIMS:
+            logger.warning("Task %s rejected again from worker %s — it stays assigned until the reassignment sweep", task.task_id, worker_id)
+            return
+        task.fast_reclaims += 1
         self._registry.complete_task(worker_id, success=False)
         if task.completed:
             return
@@ -813,23 +821,27 @@ class WorkerCoordinator:
                 current = self._registry.get(worker.worker_id)
                 if current is None:
                     continue
-                if current.is_alive(self._registry._heartbeat_timeout):
+                if current.is_alive(self._registry.heartbeat_timeout):
                     logger.debug("Worker %s recovered (heartbeat received since stale snapshot) — skipping deregister", worker.worker_id)
                     continue
 
                 logger.warning("Worker %s heartbeat timeout — deregistering", worker.worker_id)
-                # If worker had an active task, put it back in the unassigned
-                # queue. Read the snapshot's `active_task_id` *and* the
-                # current registry entry's so we don't lose a task that was
-                # just dispatched (between snapshot and re-check) by an
-                # `assign_task()` call serialized under the same lock.
-                active_task_id = current.active_task_id or worker.active_task_id
-                if active_task_id is not None:
-                    task = self._pending_tasks.get(active_task_id)
-                    if task is not None and not task.completed:
+                # Requeue every unfinished task the coordinator has assigned to
+                # this worker, as juniper-service-core's pool does. The scan runs
+                # under the same lock as `get_next_assignment()`, so a task
+                # dispatched between the stale snapshot and the re-check is
+                # found too. It reads the coordinator's book, not the registry
+                # slot: the two can disagree (a soft abort naming an unknown id
+                # empties the slot and leaves the task assigned), and a task
+                # left assigned to a deregistered worker would wait for the
+                # reassignment sweep, up to 120 s more.
+                for task in self._pending_tasks.values():
+                    if task.assigned_worker_id == worker.worker_id and not task.completed:
                         task.assigned_worker_id = None
-                        self._unassigned_tasks.append(active_task_id)
-                        logger.info("Task %s reassigned to queue (worker %s died)", active_task_id, worker.worker_id)
+                        task.dispatched_at = time.time()
+                        if task.task_id not in self._unassigned_tasks:
+                            self._unassigned_tasks.append(task.task_id)
+                            logger.info("Task %s reassigned to queue (worker %s died)", task.task_id, worker.worker_id)
                 # Deregister inside the same critical section so a concurrent
                 # `get_next_assignment()` cannot land a task on this worker
                 # between the active-task reassignment and the deregister.
@@ -850,7 +862,16 @@ class WorkerCoordinator:
                         task.assigned_worker_id,
                         now - task.dispatched_at,
                     )
-                    self._registry.complete_task(task.assigned_worker_id, success=False)
+                    # Free the assignee only while its registry slot holds THIS task, as in
+                    # juniper-service-core's pool. A worker can hold another task by now (a soft
+                    # abort naming an unknown id empties its slot and the next dispatch fills it),
+                    # and complete_task would clear that task's slot, so the worker would be
+                    # handed a third task while it still computes the second.
+                    assignee = task.assigned_worker_id
+                    reg = self._registry.get(assignee)
+                    if reg is not None and reg.active_task_id == task.task_id:
+                        self._registry.complete_task(assignee, success=False)
                     task.assigned_worker_id = None
                     task.dispatched_at = now
-                    self._unassigned_tasks.append(task.task_id)
+                    if task.task_id not in self._unassigned_tasks:
+                        self._unassigned_tasks.append(task.task_id)

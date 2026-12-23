@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 ### Added
 
+- **`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared` serves `/ws/v1/workers` from juniper-service-core's worker pool.**
+  Stage 4 (under Changed below) makes it the default. Stage 3 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `src/api/workers/shared_pool.py`
+  adapts cascor's task and result format to service-core's coordinator (`CascorWorkerTaskProtocol`), keeps the
+  cascade's `submit_tasks` / `collect_results` calls as they are, and keeps cascor's admission cap and `"workers"`
+  bucket. The wire does not change, so no juniper-cascor-worker release is needed. Under `shared`, one result's
+  frames may not sum past `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` (100 MiB by default), and a few
+  malformed-result paths answer as the plan's rulings set (`docs/REFERENCE.md` § Remote Worker System Reference).
+  The `juniper-service-core` floor moves to `>=0.8.0,<0.9.0`, and both locks pin 0.8.0.
 - **`util/run_tests.py` runs any subset of the tests locally, with the commands CI runs.** It is a thin spec over the
   shared engine, `juniper_ci_tools.run_tests` in juniper-ci-tools 0.10.1: step 5 of § 4.3 of juniper-ml's
   `notes/JUNIPER_2026-11-26_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-EXTRACTION-PROPOSAL.md`. It reads the twelve pytest
@@ -80,6 +91,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`/ws/v1/workers` is served by juniper-service-core's worker pool by default.**
+  `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` defaults to `shared`, was `own`: stage 4 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`. The wire does not change, so
+  every juniper-cascor-worker that works against `own` works against `shared`. **Rollback: set
+  `JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own`**, a configuration change; no release is needed. The differences `shared`
+  brings are the plan's rulings, listed in `docs/REFERENCE.md` § Remote Worker System Reference. `own` stays until
+  stage 5 deletes it.
+- **The dependency locks moved** (`requirements.lock`, and `requirements-cpu.lock`, which the image installs),
+  through the Dependabot updates merged since 0.14.0 (#770, #775, #786, #791, #797) and this release's floors. The
+  notable runtime pins in `requirements-cpu.lock`: `juniper-service-core` 0.7.2 -> 0.8.0 (the shared pool),
+  `juniper-observability` 0.4.2 -> 0.4.4 and `sentry-sdk` 2.74.0 -> 3.1.0 (Sentry on sdk 3, Fixed below),
+  `fastapi` 0.162.2 -> 0.168.4, `starlette` 1.10.0 -> 1.11.2, `uvicorn` 0.54.0 -> 0.58.0, `uvloop` 0.23.0 -> 0.24.0,
+  `pydantic` 2.14.3 -> 2.14.4, `numpy` 2.5.4 -> 2.5.5 and `juniper-data` 0.17.1 -> 0.18.0; 25 pins move in all, and
+  none is added or removed.
+- **`WorkerRegistry.heartbeat_timeout` is a public, read-only property, and the coordinator reads it** instead of the
+  private `_heartbeat_timeout` attribute in its stale-worker re-check. No behavior changes. Stage 1, row 17 of
+  juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`, matching
+  juniper-service-core's registry (the Overtoad's ruling Q2 of 2026-12-20). `test_worker_registry.py` pins the
+  property's value.
+
 - **`CI — juniper-cascor-model` runs on every PR, and its new `Model required checks` is a required context.** Owner
   ruling of 2026-11-16. `Test (Python 3.12)` caught #687's drift on 2026-09-24, but no ruleset required it, so the PR
   merged and `main` stayed red for seven weeks. Requiring `Test (Python 3.12)` itself would have stalled every other
@@ -132,6 +163,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     macOS).
 
 ### Fixed
+
+- **A rejected worker result is requeued once per task per round, not without limit (juniper-cascor#792, behavior
+  change).** `submit_result`'s schema, weightless-success and tensor rejects freed the worker and put the task straight
+  back on the queue every time. They are deterministic: the requeued task carries the same `candidate_seed` and round
+  tensors, so the worker returned the same result, it was rejected again, and the task cycled until the next round or
+  `cancel_round`, keeping a worker busy and the remote round waiting for its whole collection budget.
+  `_reject_and_requeue_task` now takes R53-F1's shape and shares its counter: it frees and requeues only while
+  `PendingTask.fast_reclaims` is below `_MAX_FAST_RECLAIMS` (1), and a further reject leaves the task with its worker
+  until the reassignment sweep (`JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT`, 120 s by default), a new
+  round or `cancel_round`. A task the over-32 refusal already requeued in the round is not requeued again by a reject.
+  The other tasks of the round still go out and complete. Stage 1 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's ruling Q7 of
+  2026-12-20: a cap in both pools; juniper-service-core's follows in stage 2).
+  - **Tests**: `test_worker_refused_result_release.py`'s new `TestARejectedResultIsRequeuedOncePerRound` (5 cases)
+    drives the real message loop. A result rejected every time (weights above 100, NaN, a weightless success) comes
+    back once and then waits for the sweep; with three tasks, the two others are accepted and the rejected one stays
+    put; and the cap is shared with the over-32 refusal. All five fail on the old coordinator.
+    `docs/REFERENCE.md`, `docs/api/JUNIPER_CASCOR_API_REFERENCE.md` and `docs/testing/REFERENCE.md` describe it, and
+    no longer say that the weightless-success reject does not requeue (it has requeued through
+    `_reject_and_requeue_task` since before this change).
+
+- **The stale-worker sweep requeues every task the coordinator assigned to the dead worker (behavior change).**
+  `_check_stale_workers` requeued only the task named by the worker's registry slot. cascor's coordinator and registry
+  can disagree: after a soft abort naming an unknown id the slot is empty while the coordinator still assigns the task
+  to the worker, so the task stayed on a deregistered worker until the reassignment sweep (up to 120 s more); and after
+  a soft abort that took the worker's task for another worker, the slot still named it, so the sweep took it back from
+  the worker the coordinator gave it to. The sweep now requeues every unfinished task the coordinator has assigned to
+  the worker, each at most once, and nothing else, as juniper-service-core's pool does. Stage 1, row 7 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's ruling Q2 of
+  2026-12-20).
+  - **Tests**: `test_worker_refused_result_release.py`'s dropped-worker case, which pinned the task left on the swept
+    worker, now drops the worker through the disconnect path (which still requeues only the slot's task), and a new
+    case pins the sweep's requeue; `test_worker_coordinator.py` pins that the sweep leaves another worker's task with
+    it. Both new cases fail on the old sweep. `docs/REFERENCE.md` and `docs/api/JUNIPER_CASCOR_API_REFERENCE.md`
+    describe it.
+
+- **The reassignment sweep frees a worker only while it holds the timed-out task, and queues the task once (behavior
+  change).** `_check_task_timeouts` called `complete_task` on a timed-out task's assignee whatever its registry slot
+  held, and appended the task to the queue without checking it. A worker whose slot was emptied (a soft abort naming
+  an unknown id) and refilled with a second task lost that task's slot when the first timed out, so it could be handed
+  a third task while it still computed the second, and the second could be computed twice (session 24's c8). The sweep
+  now frees the assignee only while its slot holds this task, and appends the task only when it is not queued already,
+  as in juniper-service-core's pool. Stage 1, row 6 of juniper-ml's
+  `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's ruling Q2 of
+  2026-12-20).
+  - **Tests**: three in `test_worker_coordinator.py`'s `TestHealthMonitor`. The sweep frees the worker holding the
+    timed-out task and counts a failure; it leaves a worker that holds another task on that task, uncharged; and it
+    does not queue a task twice. The last two fail on the old sweep. `docs/REFERENCE.md` and
+    `docs/api/JUNIPER_CASCOR_API_REFERENCE.md` describe it.
+
+- **A result from the wrong worker frees nothing (juniper-cascor#793, behavior change).** `submit_result` refused a
+  result for a task assigned to another worker and then freed the submitter's registry slot
+  (`complete_task(worker_id, success=False)`). A late valid result for a task the reassignment sweep took back arrives
+  while its sender computes its next task, so the free emptied that task's slot: the worker looked idle and could be
+  handed a second task while the first stayed assigned to it. The reject now frees nothing, as in
+  juniper-service-core's pool; the task stays with its assignee, and the submitter keeps its slot. Stage 1, row 5 of
+  juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` (the Overtoad's
+  rulings Q2 and Q7 of 2026-12-20).
+  - **Tests**: `test_worker_refused_result_release.py`'s wrong-worker case, which pinned the empty slot, now pins the
+    kept one (the submitter's slot and failure count, and the assignee's task); the refused-result release still frees
+    the submitter's task once and then holds the cap. `docs/REFERENCE.md`, `docs/api/JUNIPER_CASCOR_API_REFERENCE.md`
+    and `docs/testing/REFERENCE.md` describe it.
 
 - **A worker result refused for its `tensor_manifest` size frees its worker and requeues its task when it names that
   task, once per task per round (behavior change).** R53-F1: the Overtoad's flood-4 rulings S23-Q1 (2026-12-12,

@@ -745,6 +745,67 @@ class TestHealthMonitor:
         coordinator._check_task_timeouts()
         assert coordinator.has_pending_tasks() is True
 
+    def test_stale_worker_sweep_leaves_another_workers_task_its_slot_still_names(self, coordinator, registry):
+        """w2's soft abort names w1's t1 and takes it; w2 is handed t1 while w1's slot still names it.
+
+        When w1 goes stale the sweep requeues what the coordinator assigns to w1 (nothing), so t1 stays with w2.
+        """
+        registry.register("w1", {})
+        registry.register("w2", {})
+        (first,) = coordinator.submit_tasks("round-1", _make_task_specs(1), _make_tensors())
+        coordinator.get_next_assignment("w1")
+        coordinator.abort_in_flight_result("w2", first)
+        assert coordinator.get_next_assignment("w2") is not None
+        registry.get("w1").last_heartbeat -= 1000
+
+        coordinator._check_stale_workers()
+
+        assert registry.get("w1") is None
+        assert (coordinator._pending_tasks[first].assigned_worker_id, registry.get("w2").active_task_id, coordinator._unassigned_tasks) == ("w2", first, [])
+
+    def test_task_timeout_frees_the_worker_holding_that_task(self, coordinator, registry):
+        """The sweep frees an assignee whose registry slot holds the timed-out task, and counts a failure."""
+        registry.register("w1", {})
+        (first,) = coordinator.submit_tasks("round-1", _make_task_specs(1), _make_tensors())
+        coordinator.get_next_assignment("w1")
+        coordinator._pending_tasks[first].dispatched_at -= 1000
+
+        coordinator._check_task_timeouts()
+
+        assert (registry.get("w1").active_task_id, registry.get("w1").tasks_failed) == (None, 1)
+        assert (coordinator._pending_tasks[first].assigned_worker_id, coordinator._unassigned_tasks) == (None, [first])
+
+    def test_task_timeout_keeps_the_other_task_the_worker_holds(self, coordinator, registry):
+        """A soft abort naming an unknown id empties w1's slot and leaves t1 assigned to it; w1 then takes t2.
+
+        When t1 times out, w1's slot holds t2: the sweep requeues t1 and leaves w1 on t2, uncharged.
+        """
+        registry.register("w1", {})
+        first, second = coordinator.submit_tasks("round-1", _make_task_specs(2), _make_tensors())
+        coordinator.get_next_assignment("w1")
+        coordinator.abort_in_flight_result("w1", "not-a-task")
+        assert coordinator.get_next_assignment("w1") is not None
+        assert registry.get("w1").active_task_id == second
+        coordinator._pending_tasks[first].dispatched_at -= 1000
+
+        coordinator._check_task_timeouts()
+
+        assert (registry.get("w1").active_task_id, registry.get("w1").tasks_failed) == (second, 1)
+        assert (coordinator._pending_tasks[first].assigned_worker_id, coordinator._pending_tasks[second].assigned_worker_id) == (None, "w1")
+        assert coordinator._unassigned_tasks == [first]
+
+    def test_task_timeout_does_not_queue_a_task_twice(self, coordinator, registry):
+        """Built by hand: a timed-out task that is already on the queue stays on it once."""
+        registry.register("w1", {})
+        (first,) = coordinator.submit_tasks("round-1", _make_task_specs(1), _make_tensors())
+        coordinator.get_next_assignment("w1")
+        coordinator._unassigned_tasks.append(first)
+        coordinator._pending_tasks[first].dispatched_at -= 1000
+
+        coordinator._check_task_timeouts()
+
+        assert coordinator._unassigned_tasks == [first]
+
 
 @pytest.mark.unit
 class TestSendCallbacks:

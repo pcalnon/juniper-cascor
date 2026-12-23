@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import WebSocketDisconnect
+from juniper_service_core.workers import AnomalyDetector as SharedAnomalyDetector
 
 from api.settings import Settings
 from api.websocket.worker_stream import worker_stream_handler
@@ -133,15 +134,17 @@ class TestWorkerSecuritySettingsEnvOverride:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("pool", ["own", "shared"])
 class TestAppStartupInitialization:
-    """When feature flags are enabled, modules are created during lifespan."""
+    """When feature flags are enabled, modules are created during lifespan, under either worker pool."""
 
-    def test_lifespan_creates_rate_limiter_when_enabled(self):
+    def test_lifespan_creates_rate_limiter_when_enabled(self, pool):
         """Rate limiter is attached to app.state when flag is enabled."""
         from api.app import create_app
 
         settings = Settings(
             auto_start=False,
+            remote_workers_pool=pool,
             worker_rate_limit_enabled=True,
             worker_rate_limit_connections_per_minute=15,
             worker_rate_limit_burst_size=5,
@@ -155,12 +158,13 @@ class TestAppStartupInitialization:
             assert hasattr(app.state, "worker_rate_limiter")
             assert isinstance(app.state.worker_rate_limiter, ConnectionRateLimiter)
 
-    def test_lifespan_creates_anomaly_detector_when_enabled(self):
+    def test_lifespan_creates_anomaly_detector_when_enabled(self, pool):
         """Anomaly detector is attached to app.state and coordinator when flag is enabled."""
         from api.app import create_app
 
         settings = Settings(
             auto_start=False,
+            remote_workers_pool=pool,
             worker_anomaly_detection_enabled=True,
         )
         app = create_app(settings)
@@ -168,16 +172,18 @@ class TestAppStartupInitialization:
 
         with TestClient(app):
             assert hasattr(app.state, "anomaly_detector")
-            assert isinstance(app.state.anomaly_detector, AnomalyDetector)
-            # Also check coordinator has the reference
+            # Also check coordinator has the reference. The shared pool's detector is service-core's, which
+            # takes the correlation as ``score`` (migration plan row 16).
+            assert isinstance(app.state.anomaly_detector, AnomalyDetector if pool == "own" else SharedAnomalyDetector)
             assert app.state.worker_coordinator._anomaly_detector is app.state.anomaly_detector
 
-    def test_lifespan_creates_audit_logger_when_enabled(self):
+    def test_lifespan_creates_audit_logger_when_enabled(self, pool):
         """Audit logger is attached to app.state when flag is enabled."""
         from api.app import create_app
 
         settings = Settings(
             auto_start=False,
+            remote_workers_pool=pool,
             worker_audit_logging_enabled=True,
         )
         app = create_app(settings)
@@ -187,12 +193,13 @@ class TestAppStartupInitialization:
             assert hasattr(app.state, "audit_logger")
             assert isinstance(app.state.audit_logger, AuditLogger)
 
-    def test_lifespan_creates_worker_metrics_when_enabled(self):
+    def test_lifespan_creates_worker_metrics_when_enabled(self, pool):
         """Worker metrics is attached to app.state when flag is enabled."""
         from api.app import create_app
 
         settings = Settings(
             auto_start=False,
+            remote_workers_pool=pool,
             worker_metrics_enabled=True,
         )
         app = create_app(settings)
@@ -202,11 +209,11 @@ class TestAppStartupInitialization:
             assert hasattr(app.state, "worker_metrics")
             assert isinstance(app.state.worker_metrics, WorkerMetrics)
 
-    def test_lifespan_skips_modules_when_all_disabled(self):
+    def test_lifespan_skips_modules_when_all_disabled(self, pool):
         """No security modules are created when all flags are False."""
         from api.app import create_app
 
-        settings = Settings(auto_start=False)
+        settings = Settings(auto_start=False, remote_workers_pool=pool)
         app = create_app(settings)
         from fastapi.testclient import TestClient
 
