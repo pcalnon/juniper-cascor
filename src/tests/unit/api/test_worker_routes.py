@@ -10,10 +10,10 @@ from api.settings import Settings
 from api.workers.registry import WorkerRegistry
 
 
-@pytest.fixture
-def client():
-    """Create a test client with lifecycle manager (lifespan runs)."""
-    settings = Settings(auto_start=False)
+@pytest.fixture(params=["own", "shared"])
+def client(request):
+    """Create a test client with lifecycle manager (lifespan runs), once per worker pool (JUNIPER_CASCOR_REMOTE_WORKERS_POOL)."""
+    settings = Settings(auto_start=False, remote_workers_pool=request.param)
     app = create_app(settings)
     with TestClient(app) as c:
         yield c
