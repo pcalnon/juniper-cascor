@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from juniper_service_core import enforce_auth_posture
+from juniper_service_core.websocket import build_worker_router
 from pydantic_core import PydanticSerializationError
 
 from api import provenance
@@ -32,6 +33,7 @@ from api.websocket.training_stream import training_stream_handler
 from api.websocket.worker_stream import worker_stream_handler
 from api.workers.coordinator import WorkerCoordinator
 from api.workers.registry import WorkerRegistry
+from api.workers.shared_pool import POOL_SHARED, attach_shared_worker_pool
 from cascor_constants.constants_api import _PROJECT_API_CANOPY_DEMO_MODE_DISABLED, _PROJECT_API_CANOPY_HEALTH_CHECK_URL, _PROJECT_API_CANOPY_STARTUP_CHECK_INTERVAL, _PROJECT_API_CANOPY_STARTUP_WAIT_TIMEOUT, _PROJECT_API_JUNIPER_DATA_READY_TIMEOUT, _PROJECT_API_JUNIPER_DATA_URL_DEFAULT, _PROJECT_API_SELF_HEALTH_CHECK_URL_TEMPLATE
 
 # BUG-CC-04: single source of truth for version is pyproject.toml; read at runtime.
@@ -280,14 +282,25 @@ def _init_worker_security(app: FastAPI, settings: Settings, worker_coordinator: 
         logger.info("Worker connection rate limiter enabled")
 
     if settings.worker_anomaly_detection_enabled:
-        from api.workers.security import AnomalyDetector
+        if settings.remote_workers_pool == POOL_SHARED:
+            # service-core's detector takes the correlation as ``score`` (migration plan row 16), and the
+            # shared stream clears a leaving worker's history through the coordinator's property.
+            from juniper_service_core.workers import AnomalyDetector as SharedAnomalyDetector
 
-        anomaly_detector = AnomalyDetector(
-            min_training_time=settings.worker_anomaly_min_training_time,
-            perfect_corr_threshold=settings.worker_anomaly_perfect_corr_threshold,
-        )
+            anomaly_detector = SharedAnomalyDetector(
+                min_training_time=settings.worker_anomaly_min_training_time,
+                perfect_score_threshold=settings.worker_anomaly_perfect_corr_threshold,
+            )
+            worker_coordinator.anomaly_detector = anomaly_detector
+        else:
+            from api.workers.security import AnomalyDetector
+
+            anomaly_detector = AnomalyDetector(
+                min_training_time=settings.worker_anomaly_min_training_time,
+                perfect_corr_threshold=settings.worker_anomaly_perfect_corr_threshold,
+            )
+            worker_coordinator._anomaly_detector = anomaly_detector
         app.state.anomaly_detector = anomaly_detector
-        worker_coordinator._anomaly_detector = anomaly_detector
         logger.info("Worker anomaly detection enabled")
 
     if settings.worker_audit_logging_enabled:
@@ -365,17 +378,22 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.lifecycle = lifecycle
     logger.info("Lifecycle manager initialized")
 
-    # Create worker registry and coordinator for remote WebSocket workers
-    worker_registry = WorkerRegistry(heartbeat_timeout=settings.remote_workers_heartbeat_timeout)
-    worker_coordinator = WorkerCoordinator(
-        registry=worker_registry,
-        task_reassignment_timeout=settings.remote_workers_task_reassignment_timeout,
-    )
+    # Create worker registry and coordinator for remote WebSocket workers: cascor's own pool, or
+    # juniper-service-core's behind cascor's adapter (JUNIPER_CASCOR_REMOTE_WORKERS_POOL).
+    if settings.remote_workers_pool == POOL_SHARED:
+        worker_coordinator = attach_shared_worker_pool(app, settings, ws_manager)
+        worker_registry = app.state.worker_registry
+    else:
+        worker_registry = WorkerRegistry(heartbeat_timeout=settings.remote_workers_heartbeat_timeout)
+        worker_coordinator = WorkerCoordinator(
+            registry=worker_registry,
+            task_reassignment_timeout=settings.remote_workers_task_reassignment_timeout,
+        )
+        app.state.worker_registry = worker_registry
+        app.state.worker_coordinator = worker_coordinator
     worker_coordinator.start_monitor()
-    app.state.worker_registry = worker_registry
-    app.state.worker_coordinator = worker_coordinator
     lifecycle.set_worker_coordinator(worker_coordinator)
-    logger.info("Worker registry and coordinator initialized")
+    logger.info("Worker registry and coordinator initialized (%s pool)", settings.remote_workers_pool)
 
     _register_worker_metrics_collector(app, settings, worker_registry, worker_coordinator)
 
@@ -854,7 +872,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # WebSocket Routes
     app.websocket("/ws/training")(training_stream_handler)
     app.websocket("/ws/control")(control_stream_handler)
-    app.websocket("/ws/v1/workers")(worker_stream_handler)
+    if settings.remote_workers_pool == POOL_SHARED:
+        app.include_router(build_worker_router(path="/ws/v1/workers"))
+    else:
+        app.websocket("/ws/v1/workers")(worker_stream_handler)
 
     # Mount Prometheus metrics endpoint (SEC-16 / POC §3.1: wrap with
     # trusted-IP auth because ASGI sub-app mounts bypass SecurityMiddleware
