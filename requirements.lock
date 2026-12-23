@@ -23,7 +23,7 @@ contourpy==1.4.0
     # via matplotlib
 cuda-bindings==13.5.1
     # via torch
-cuda-pathfinder==1.10.1
+cuda-pathfinder==1.10.2
     # via cuda-bindings
 cuda-toolkit==13.2.2
     # via torch
