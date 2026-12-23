@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared` serves `/ws/v1/workers` from juniper-service-core's worker pool.**
-  Stage 4 (under Changed above) makes it the default. Stage 3 of juniper-ml's
+  Stage 4 (under Changed below) makes it the default. Stage 3 of juniper-ml's
   `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `src/api/workers/shared_pool.py`
   adapts cascor's task and result format to service-core's coordinator (`CascorWorkerTaskProtocol`), keeps the
   cascade's `submit_tasks` / `collect_results` calls as they are, and keeps cascor's admission cap and `"workers"`
