@@ -99,7 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   brings are the plan's rulings, listed in `docs/REFERENCE.md` § Remote Worker System Reference. `own` stays until
   stage 5 deletes it.
 - **The dependency locks moved** (`requirements.lock`, and `requirements-cpu.lock`, which the image installs),
-  through the Dependabot updates merged since 0.14.0 (#770, #775, #786, #791, #797) and the floors above. The
+  through the Dependabot updates merged since 0.14.0 (#770, #775, #786, #791, #797) and this release's floors. The
   notable runtime pins in `requirements-cpu.lock`: `juniper-service-core` 0.7.2 -> 0.8.0 (the shared pool),
   `juniper-observability` 0.4.2 -> 0.4.4 and `sentry-sdk` 2.74.0 -> 3.1.0 (Sentry on sdk 3, Fixed below),
   `fastapi` 0.162.2 -> 0.168.4, `starlette` 1.10.0 -> 1.11.2, `uvicorn` 0.54.0 -> 0.58.0, `uvloop` 0.23.0 -> 0.24.0,
