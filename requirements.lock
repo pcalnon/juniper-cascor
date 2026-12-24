@@ -63,7 +63,7 @@ juniper-model-core==0.3.2
     #   juniper-service-core
 juniper-observability==0.4.4
     # via juniper-cascor (pyproject.toml)
-juniper-service-core==0.8.0
+juniper-service-core==0.8.1
     # via juniper-cascor (pyproject.toml)
 kiwisolver==1.5.1
     # via matplotlib

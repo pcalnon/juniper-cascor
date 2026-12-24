@@ -134,7 +134,7 @@ juniper-observability==0.4.4
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
-juniper-service-core==0.8.0
+juniper-service-core==0.8.1
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
