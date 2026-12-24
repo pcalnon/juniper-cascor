@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-24
+
 ### Fixed
 
 - **A remote worker that disconnects is logged as a disconnect, not as an unexpected error.** Both locks
@@ -17,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are unchanged. The floor stays `>=0.8.0,<0.9.0`, and 0.8.1 declares the same dependencies as 0.8.0, so no other
   pin moves. The `own` pool (`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own`) keeps the same bug in its own copy, which
   stage 5 of juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md` deletes.
+
+### Changed
+
+- **The image lock moves only `juniper-service-core`.** `requirements-cpu.lock`, which the image installs, differs from
+  0.15.0's in that one pin. In `requirements.lock` the Dependabot updates merged since 0.15.0 (#807, #808, #811) also
+  move `cuda-pathfinder` 1.10.1 -> 1.10.2.
 
 ## [0.15.0] - 2026-12-23
 
