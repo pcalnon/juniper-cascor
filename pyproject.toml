@@ -126,8 +126,11 @@ dependencies = [
     # (PyPI, 2026-12-21): JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared serves
     # /ws/v1/workers from service-core's worker pool, which needs 0.8.0's
     # admission hook, endpoint name, total-byte budget and RoundResult
-    # (src/api/workers/shared_pool.py).
-    "juniper-service-core>=0.8.0,<0.9.0",
+    # (src/api/workers/shared_pool.py). Floor 0.8.1 (PyPI, 2026-12-24): the
+    # shared pool logs a worker disconnect at INFO, where 0.8.0 logged an
+    # ERROR with a traceback on every one (juniper-ml#3072). 0.15.1 carried
+    # it in the locks only, so a pip install could still resolve 0.8.0.
+    "juniper-service-core>=0.8.1,<0.9.0",
 ]
 
 [project.optional-dependencies]

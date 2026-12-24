@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`pip install juniper-cascor` can no longer resolve the juniper-service-core that logs worker disconnects as
+  errors.** The floor moves to `juniper-service-core>=0.8.1,<0.9.0`, was `>=0.8.0`. 0.15.1 moved only the locks to
+  0.8.1, so the image carried the fix (juniper-ml#3072) while a pip install, or `pip install -U` over an environment
+  that held 0.8.0, kept 0.8.0 and its `Unexpected error in worker stream` ERROR on every disconnect. 0.8.1 declares the
+  same dependencies as 0.8.0.
+
+### Changed
+
+- **Both locks pin `juniper-data` 0.18.1, was 0.18.0.** The lockfile workflow re-resolved them when the floor above
+  changed, and juniper-data 0.18.1 reached PyPI on 2026-12-24; it is the only pin that moves.
+
 ## [0.15.1] - 2026-12-24
 
 ### Fixed
