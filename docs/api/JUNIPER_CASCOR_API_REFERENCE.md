@@ -1821,7 +1821,7 @@ receives an error response and then closes with `1003`.
 **Detailed description** — Origin header is rejected with `4003` if present (Section 12.3 — machine-to-machine only). Admission reserves only a stack-global WebSocket slot: worker fleets may share one token.
 The client-supplied `worker_id` is an untrusted display name (stored as `client_name`); the server assigns the authoritative registry id `worker-<12 hex>` after a valid `register` message (CR-026).
 Optional Phase 4 protections: per-source-IP connection rate limiter (default 10 conn/min, burst 3; disabled unless `worker_rate_limit_enabled`), an anomaly detector (`suspiciously_fast`, `perfect_correlation`, `stale_correlation`, and `duplicate_correlations` guards), audit logging, and worker performance metrics.
-Handler at `src/api/websocket/worker_stream.py`.
+Served by juniper-service-core's worker pool (`juniper_service_core.websocket.build_worker_router`, mounted in `src/api/app.py`) through cascor's adapter, `src/api/workers/shared_pool.py`. cascor's own registry, coordinator and stream were deleted in 0.16.0 (stage 5 of juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`).
 
 **Connect** — `ws://localhost:8201/ws/v1/workers` (mounted in `src/api/app.py`).
 
@@ -1868,31 +1868,19 @@ Regression pin: `src/tests/unit/api/test_worker_protocol.py` — `TestValidateRe
 
 **State changes** — On a valid `register` the worker is added to the registry under a server-generated id. An accepted `task_result` updates the worker's task counters, health score, and recent durations. Error frames increment failure counters and may quarantine the worker (Phase 4 anomaly detector).
 
-**Result acceptance** (`WorkerCoordinator.submit_result` in `src/api/workers/coordinator.py`):
+**Result acceptance** — juniper-service-core's coordinator decides which results it takes: it refuses a duplicate, an unknown task, a task assigned to no worker and a result from a worker other than the assignee, and frees nothing for any of them. cascor's checks run in the adapter's `CascorWorkerTaskProtocol.parse_result` (`src/api/workers/shared_pool.py`), in this order:
 
 | Check | Rejection behavior |
 |-------|--------------------|
-| Duplicate `task_id` already completed | Reject; log warning |
-| Unknown / missing pending task | Reject; log warning |
-| **Unassigned** — `task.assigned_worker_id is None` (pre-dispatch / post-requeue window) | Reject; does **not** free the submitter's busy slot, so an unrelated active assignment is not wiped |
-| **Ownership** — `worker_id != task.assigned_worker_id` | Reject; free nothing (juniper-cascor#793): the submitting worker's slot keeps the task it holds now, and the pending task stays assigned to the original owner |
-| Schema (`validate_task_result`) | Reject + immediate requeue (`_reject_and_requeue_task`) |
-| **`success=True` with a missing / empty `weights` tensor** | Reject; `registry.complete_task(..., success=False)`. Checked **before** `validate_tensors`, so an empty or absent `tensor_manifest` cannot skip the guard |
-| Tensors (`validate_tensors` vs `tensor_manifest`) | Reject + immediate requeue (`_reject_and_requeue_task`) |
+| Schema (`validate_task_result`) | Rejected result |
+| Each binary frame decodes (`BinaryFrame.decode`) | Rejected result |
+| **`success=True` with a missing / empty `weights` tensor** | Rejected result. Checked **before** `validate_tensors`, so an empty or absent `tensor_manifest` cannot skip the guard |
+| Tensors (`validate_tensors` vs `tensor_manifest`) | Rejected result |
 
-Ownership is a trust boundary: without it a peer, stale, or malicious worker could complete work it was never assigned and corrupt candidate selection. After a wrong-owner reject, the legitimate assignee can still submit successfully.
+A rejected result is answered `result_ack` `rejected`; the coordinator frees the worker and requeues the task once per task per round (juniper-cascor#792's cap, carried by juniper-service-core), and a further reject leaves the task with its worker until the reassignment sweep, a new round or `cancel_round`.
 
 **Result integrity — `success=True` requires weights.** `_dispatch_to_remote_workers` reconstructs a `CandidateUnit` from the result; when `weights` is absent it leaves the unit at its random-init parameters. Accepting a `success=True` payload with no weights would therefore poison N-best candidate selection with an untrained unit that still carries the worker's claimed correlation. The guard fires only for `success is True` — a `success=False` result may legitimately omit tensors and is accepted. Because the check runs ahead of `validate_tensors`, empty arrays fail closed here rather than raising inside the magnitude check.
 
-This guard requeues through `_reject_and_requeue_task`, like the schema and tensor rejects.
-
-**A rejected result is requeued once per task per round** (juniper-cascor#792, as R53-F1 caps the stream's refusal). The schema, weightless-success and tensor rejects are deterministic: the requeued task carries the same `candidate_seed` and round tensors, so the worker returns the same result and it is rejected again. `_reject_and_requeue_task` frees the worker and requeues the task only while `PendingTask.fast_reclaims` is below `_MAX_FAST_RECLAIMS` (1), the counter `release_refused_result` also spends. A further reject leaves the task with its worker, which stays busy, until the 120s sweep, a new round or `cancel_round`; the rest of the round's tasks go to other workers or wait. Log line: `Task <id> rejected again from worker <w> — it stays assigned until the reassignment sweep`.
-
-**Round cancellation (`WorkerCoordinator.cancel_round`)** — When a candidate round is cancelled (stop / shutdown / early exit), the coordinator first captures every worker still holding an in-flight assignment, then clears `_pending_tasks` / `_unassigned_tasks` / `_results` / `_completed_task_ids`, resets the round identity, unblocks `collect_results`, and finally calls `registry.complete_task(worker_id, success=False)` for each captured worker.
-
-Freeing the registry is not optional bookkeeping: if only the coordinator maps were cleared, `assign_task` would keep returning `False` (the worker still looks busy), `get_next_assignment` would permanently refuse it work, and `_check_task_timeouts` could not reclaim the capacity because the pending tracking is already gone — stuck remote capacity until the worker reconnects. Capturing the busy set *before* the clear is what makes the release possible.
-
-Source: `src/api/workers/coordinator.py` (`cancel_round`), `src/api/workers/registry.py` (`complete_task` clears `active_task_id`; `assign_task`).
 
 **Tensor manifest validation** (`WorkerProtocol.validate_tensors`):
 
@@ -1902,36 +1890,9 @@ Source: `src/api/workers/coordinator.py` (`cancel_round`), `src/api/workers/regi
 - A manifest with more than `_MAX_TENSOR_MANIFEST_ENTRIES` (**32**) entries is an error.
 - Handler path: validation failures reject the result and keep the worker WebSocket session alive (fail-soft).
 
-Regression pins: `src/tests/unit/api/test_worker_coordinator.py` — `TestSubmitResult::test_reject_wrong_worker_ownership`; `src/tests/unit/api/test_worker_refused_result_release.py` — `test_a_wrong_worker_reject_keeps_the_submitters_slot_and_its_task_frees_once`; `src/tests/unit/api/test_worker_protocol.py` — `TestValidateTensors`.
+Regression pins: `src/tests/unit/api/test_worker_pool.py` drives `/ws/v1/workers` through `create_app` (round trip, rejects, the text-frame and total-byte refusals, admission, anomaly detection); `src/tests/unit/api/test_worker_protocol.py` pins the validators.
 
-**In-flight task recovery** — Candidate rounds can stall when a worker dies, never receives its assignment, or sends a broken `task_result` while still marked busy. There are **four** distinct immediate-requeue paths on `WorkerCoordinator`, each with its own trigger and its own log line, a fifth that is keyed and capped (`release_refused_result`, under **Receive-site protocol guards** below), and two timeout fallbacks:
-
-| Failure mode | Coordinator path | Worker released via | Socket fate | Requeue log line |
-|--------------|------------------|---------------------|-------------|------------------|
-| Schema, weightless-success or tensor-manifest reject inside `submit_result`, once per task per round (juniper-cascor#792) | `_reject_and_requeue_task` | `complete_task(..., success=False)` | Stays open | `Task <id> requeued after rejected result from worker <w>` |
-| Soft binary-frame abort (text instead of bytes, frame over 100 MB, or a `BinaryFrame.decode` `ValueError`) | `abort_in_flight_result` | `complete_task(..., success=False)` | Stays open; in-band `error` JSON | `Task <id> requeued after soft result-frame abort from worker <w>` |
-| Clean WebSocket close, including mid-binary-frame | `handle_worker_disconnect` | `registry.deregister` + `unregister_send_callback` (the worker is gone, so there is no busy slot to free) | Closed | `Task <id> requeued after worker <w> disconnect` |
-| `task_assign` never delivered — `send_json` / `send_bytes` raised after `get_next_assignment` already marked the task assigned | `requeue_after_dispatch_failure` | `complete_task(..., success=False)` | Usually still open | `Task <id> requeued after dispatch send failure to worker <w>` |
-| Heartbeat / stale worker (CONC-10) | `_check_stale_workers`, which requeues every unfinished task the coordinator has assigned to the worker | `registry.deregister` | Closed by monitor | After `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` (default **30s**) |
-| Orphaned assignment fallback | `_check_task_timeouts` | `complete_task(..., success=False)`, only while the worker's registry slot still holds this task (a slot that holds another task is left alone); the task is queued at most once | n/a | After `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` (default **120s**) |
-
-All four immediate paths do the same three things to the pending task — clear `assigned_worker_id`, refresh `dispatched_at`, append the `task_id` to `_unassigned_tasks` — and all four are no-ops when the task is already completed or already queued, so a double-fire cannot double-enqueue.
-
-Intent: none of the four should wait for the 120s reassignment timeout. `abort_in_flight_result` and `requeue_after_dispatch_failure` matter most, because on both the worker keeps heartbeating while remaining busy — CONC-10 stale-worker reaping will never fire, so the 120s fallback is the only other recovery.
-
-`handle_worker_disconnect` holds `self._lock` across the requeue **and** the deregister (the CONC-10 lock discipline), so a concurrent `get_next_assignment` cannot land a fresh task on a worker that is about to disappear.
-
-**Dispatch send failure** — `_try_dispatch_task` (`src/api/websocket/worker_stream.py`) wraps the `send_json` **and** the `send_bytes` frame loop in one `try`, so a failure part-way through the tensor frames is caught by the same handler as a failed envelope send. It logs `Dispatch send failed for task <id> to worker <w> — requeueing` (with traceback) and calls `requeue_after_dispatch_failure(worker_id, task_id)`. The separate per-connection `_make_send_callback` is fail-soft in a weaker sense: it returns `False` on a send failure and performs no coordinator rollback.
-
-**Receive-site protocol guards** (before the coordinator's schema checks):
-
-- Registration / loop JSON must be a JSON **object**. Non-objects (`null`, arrays, scalars) get an in-band error; registration closes with `4008` (loop messages stay open).
-- When `tensor_manifest` is present it must be a `dict` with ≤ **32** entries (`_MAX_TENSOR_MANIFEST_ENTRIES`, mirrored between `WorkerProtocol` and `worker_stream`). A wrong type or oversize returns an in-band error and stops the binary receive. A wrong type does **not** requeue, so recovery there depends on disconnect or the 120s timeout. Note the asymmetry with the per-frame guards below them (missing bytes, oversized frame, decode failure), which do route through `_abort_soft_result_frame` → `abort_in_flight_result`.
-- **Oversize: a refused result that names the held task frees its worker once per task per round** (R53-F1, the Overtoad's rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool). The oversize refusal calls `WorkerCoordinator.release_refused_result(worker_id, task_id)` with the id the result names (`None` when it names none). It requeues the task at the tail of `_unassigned_tasks` and frees the worker (`complete_task(..., success=False)`) only when all three hold: the coordinator has the task assigned to this worker (`PendingTask.assigned_worker_id`) and not completed; the worker's registry slot (`active_task_id`) holds that task or nothing; and the task was not freed this way before in the round (`PendingTask.fast_reclaims` below `_MAX_FAST_RECLAIMS`, 1; every task a round submits starts at 0). The slot can be empty while the assignment stands, after a soft abort naming an unknown id (which frees the slot without requeueing), or the worker's entry can be gone after a disconnect: freeing there takes nothing back. The dispatch after the result then hands the worker the next task, or the same one when no other is queued; frames the worker still sends are logged as strays and ignored. Log line: `Task <id> requeued after a refused result from worker <w>`.
-- Otherwise nothing is released, and a worker that holds a task keeps it until the 120s sweep, a new round or `cancel_round`: a result that names no task (no `task_id`, or `null`, which cannot be told from a late copy, so it waits as an unknown id does: ruling S24-Q1), an id of no task (compared by equality, never hashed), a task the coordinator has assigned to another worker or to none (a late copy of a task the round boundary dropped, another worker's task, a finished one), a worker whose registry slot holds a different task (freeing would clear that task's slot), and a second refusal of the same task in the round. A worker whose slot still names a task that a soft abort took from it, now the coordinator's for another worker, is freed by none of those three, as before; its disconnect frees it. `submit_result` never calls the release: a result with no `task_id` that reaches it is rejected as an unknown id. Pins: `src/tests/unit/api/test_worker_refused_result_release.py`.
-- `BinaryFrame.decode` wraps non-UTF-8 dtype bytes as `ValueError` so soft-abort handling stays on a single exception type.
-
-**Anomaly history on deregister** — The worker-stream session `finally` path (alongside `registry.deregister`, the audit `WORKER_DEREGISTER` event, and metrics `on_deregister`) calls `AnomalyDetector.clear_worker(worker_id)` when `app.state.anomaly_detector` is bound. `clear_worker` is idempotent and pops that worker's `_worker_history` entry so (a) history cannot grow without bound across reconnect churn and (b) a recycled `worker_id` cannot inherit stale `duplicate_correlations` / `perfect_correlation` signals from a prior occupant. A missing `anomaly_detector` must not break disconnect cleanup.
+**In-flight task recovery, round cancellation and receive-site guards** are juniper-service-core's: the reject, soft-abort, disconnect and dispatch-failure requeues, the keyed once-per-round release of a refused result (R53-F1), the heartbeat reaping and 120s reassignment sweep (`JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT`, `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT`), the total attachment budget (`JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE`) and clearing a leaving worker's anomaly history. juniper-ml's `docs/REFERENCE.md` documents them (§ Shared Service-Core Contracts and its worker-pool sections). Where they differ from cascor's deleted pool, by the migration plan's rulings, is listed in this repo's `docs/REFERENCE.md` § Remote Worker System Reference.
 
 **Error handling / close codes**:
 

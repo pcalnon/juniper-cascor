@@ -572,37 +572,20 @@ python -m coverage report --fail-under=80   # Current aggregate threshold
 
 ## Worker In-Flight Recovery and Teardown Regressions
 
-Coverage for all four immediate-requeue paths, the keyed and capped fifth (a refused result that names its task), result integrity, round cancellation, receive-site protocol guards, and anomaly-history teardown lives in the API unit suite:
+`/ws/v1/workers` is served by juniper-service-core's worker pool since 0.16.0 (cascor's own registry, coordinator and stream were deleted in stage 5 of juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`). The pool's requeue paths, round cancellation, ownership checks and receive-site guards are pinned by juniper-service-core's own suite in juniper-ml (`juniper-service-core/tests/`) and by juniper-ml's `tests/test_service_fork_drift.py`. cascor pins what it supplies and how it is wired:
 
 | Area | Files / focus |
 |------|----------------|
-| Result ownership + tensor validation | `src/tests/unit/api/test_worker_coordinator.py` (`TestSubmitResult::test_reject_wrong_worker_ownership`); `test_worker_refused_result_release.py` (a wrong-worker reject frees nothing, juniper-cascor#793); `test_worker_protocol.py` (`TestValidateTensors`, incl. `test_empty_weights_returns_error`) |
-| Result integrity — `success=True` requires weights | `test_worker_coordinator.py` — `test_reject_success_true_with_missing_weights`, `test_reject_success_true_with_empty_weights`, `test_accept_success_false_without_weights` |
-| Requeue path 1 — schema / tensor reject | `test_worker_coordinator.py` — `_reject_and_requeue_task` arms under `TestSubmitResult` |
-| Requeue path 2 — soft binary-frame abort | `test_worker_coordinator.py` / `test_worker_stream.py` — text / oversized / decode paths call `abort_in_flight_result` |
-| Requeue path 3 — clean WebSocket disconnect | `test_worker_coordinator.py` — `TestHandleWorkerDisconnect` (requeue + deregister + send-callback drop under one lock) |
-| Requeue path 4 — dispatch send failure | `test_worker_coordinator.py` — `TestRequeueAfterDispatchFailure`; `test_worker_stream.py` — `test_send_json_failure_requeues_assigned_task`, `test_send_bytes_failure_requeues_after_partial_send` |
-| Requeue path 5 — an over-32-entry `tensor_manifest` naming the worker's own task, once per task per round (R53-F1) | `test_worker_refused_result_release.py` — the release frees and requeues once, a next round's task gets its own reclaim, frames after a refusal are strays; a task whose registry slot is empty (after a soft abort) or whose worker the registry dropped is freed once; a wrong-worker reject keeps the submitter's slot (juniper-cascor#793), and its task is freed once; it keeps the task for no `task_id`, an id of no task, a late copy, a finished task, a second refusal, another worker's task, a slot that holds a different task and a task a soft abort took from the worker; it queues a task once; the type refusal of a `tensor_manifest` frees nothing; the lookup, the slot read, the requeue and the release run in one section of the coordinator lock |
-| A rejected result (schema, weightless success, tensors) requeued once per task per round (juniper-cascor#792) | `test_worker_refused_result_release.py` — `TestARejectedResultIsRequeuedOncePerRound`: a result rejected every time comes back once and then waits for the sweep (magnitude, NaN, weightless); the rest of the round goes out and completes; the cap is shared with the over-32 refusal |
-| Round cancellation frees registry busy state | `test_worker_coordinator.py` — `TestCancelRound::test_cancel_frees_registry_active_task` |
-| Non-object JSON + `tensor_manifest` guards | `test_worker_stream.py` / `test_worker_protocol.py` — object-only messages; manifest type + ≤ 32 entries; UTF-8 dtype `ValueError` |
-| Anomaly history on deregister | `test_worker_security_integration.py` — `test_disconnect_clears_anomaly_history`, `test_disconnect_without_anomaly_detector_still_cleans_up` |
+| Round trip, rejects (schema, undecodable frame, weightless success, manifest not an object) requeued once per round, the text-frame and total-byte refusals, admission cap, anomaly detection, the worker list, the `task_assign` wire, the retired `own` value | `src/tests/unit/api/test_worker_pool.py` (through `create_app`) |
+| Result checks and builders | `src/tests/unit/api/test_worker_protocol.py` — validators, `TaskResultMessage.from_dict`, `BinaryFrame` |
+| Rate limiter, audit logger, worker metrics and anomaly detector wired into the shared stream | `src/tests/unit/api/test_worker_security_integration.py` |
+| Remote results round-isolated in the cascade | `src/tests/unit/test_candidate_result_collection_dualpath_regression.py` |
+| `/v1/workers` routes over the shared registry | `src/tests/unit/api/test_worker_routes.py` |
 
 ```bash
 cd src
-python -m pytest tests/unit/api/test_worker_coordinator.py tests/unit/api/test_worker_stream.py tests/unit/api/test_worker_protocol.py tests/unit/api/test_worker_refused_result_release.py -v
-python -m pytest tests/unit/api/test_worker_security_integration.py -k "anomaly" -v
+python -m pytest tests/unit/api/test_worker_pool.py tests/unit/api/test_worker_protocol.py tests/unit/api/test_worker_security_integration.py tests/unit/api/test_worker_routes.py -v
 ```
-
-Why this matters:
-
-- Each requeue path has a **distinct** trigger and log line; conflating them hides which one regressed. A stall with a *still-heartbeating* worker narrows to the soft-abort or dispatch-send-failure path, because CONC-10 stale-worker reaping cannot fire while heartbeats continue.
-- The success-without-weights guard must stay ahead of `validate_tensors`, or an empty / absent `tensor_manifest` skips it and an untrained `CandidateUnit` wins N-best selection with a claimed correlation.
-- `cancel_round` must free the registry, not just the coordinator maps: once pending tracking is cleared, `_check_task_timeouts` can no longer reclaim a worker left marked busy.
-
-Operator contracts: [JUNIPER_CASCOR_API_REFERENCE.md — WS `/ws/v1/workers`](../api/JUNIPER_CASCOR_API_REFERENCE.md#ws-wsv1workers).
-
----
 
 ## Related Documentation
 

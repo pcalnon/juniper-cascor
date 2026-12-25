@@ -1,6 +1,6 @@
 # Developer Cheatsheet — juniper-cascor
 
-**Version**: 1.0.15  |  **Date**: 2026-12-14  |  **Project**: juniper-cascor
+**Version**: 1.0.16  |  **Date**: 2026-12-25  |  **Project**: juniper-cascor
 
 ---
 
@@ -151,25 +151,15 @@ Metrics nuance:
 | `JUNIPER_WS_HEARTBEAT_PONG_TIMEOUT_SEC` | `10` | Training/control pong/liveness window before heartbeat close (same `AliasChoices` binding). |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` | `30.0` | Worker heartbeat stale timeout (CONC-10 reap). |
 | `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` | `120.0` | Fallback reassignment for orphaned in-flight tasks. All four immediate-requeue paths (reject, soft abort, clean disconnect, dispatch send failure) bypass this timeout, and so does a task's first refusal in a round for an over-32-entry `tensor_manifest` that names the worker's own task — reaching it means none of them fired. |
-| `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` | `shared` | Pool serving `/ws/v1/workers`: `own` (cascor's) or `shared` (juniper-service-core's, behind `api.workers.shared_pool`). `own` is the rollback. |
-| `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` | `104857600` | Most bytes one result's tensor frames may add up to. `shared` pool only. |
+| `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` | `shared` | Pool serving `/ws/v1/workers`: only `shared` (juniper-service-core's, behind `api.workers.shared_pool`). `own`, cascor's pool, was deleted in 0.16.0; setting it now fails startup. |
+| `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` | `104857600` | Most bytes one result's tensor frames may add up to. |
 | `JUNIPER_CASCOR_AUTO_START_DATA_SERVICE` / `_CANOPY` | `false` | Local companion auto-start; a failed health probe terminates the subprocess and clears `_active_services` (see troubleshooting). |
 
 **Secrets tip:** Prefer a readable non-empty `*_FILE` in compose. If the mount exists but is unreadable, boot continues with the plain env var (or open auth when neither is set) — fix file permissions rather than assuming the env var was ignored.
 
 **BLAS width:** both entry points cap OMP/MKL/OpenBLAS at 2 wherever those three variables are unset (`JUNIPER_CASCOR_BLAS_THREADS`; `0` / `off` / `none` sets nothing). A value exported before start wins, including one variable at a time. Setting them after numpy or torch has loaded does nothing. WS-6 lanes export all three (plus VECLIB and NUMEXPR) as `1`, which beats this default. Detail: [BLAS thread width](install/REFERENCE.md#blas-thread-width).
 
-**Worker tip — the immediate-requeue paths.** Nothing in-flight should wait for the 120s reassignment timeout; grep the coordinator log for the matching line to tell them apart:
-
-| Trigger | Method | Log line |
-|---------|--------|----------|
-| Schema / tensor reject in `submit_result` | `_reject_and_requeue_task` | `requeued after rejected result` |
-| Bad binary frame, socket stays open | `abort_in_flight_result` | `requeued after soft result-frame abort` |
-| Clean socket close (incl. mid-frame) | `handle_worker_disconnect` | `requeued after worker … disconnect` |
-| `task_assign` send failed post-assignment | `requeue_after_dispatch_failure` | `requeued after dispatch send failure` |
-| Over-32-entry `tensor_manifest` naming the worker's own task, its registry slot holding that task or nothing, once per task per round (R53-F1; no id, another id, a slot that holds a different task, or a second refusal waits for the sweep) | `release_refused_result` | `requeued after a refused result` |
-
-The abort and dispatch-failure paths matter most: the worker keeps heartbeating while busy, so CONC-10 never reaps it. See [API Reference — WS `/ws/v1/workers`](api/JUNIPER_CASCOR_API_REFERENCE.md#ws-wsv1workers).
+**Worker tip — the immediate-requeue paths** are juniper-service-core's pool's (cascor's own pool was deleted in 0.16.0). A rejected result frees the worker and requeues the task once per task per round. A refused result that names the worker's own task (an over-32-entry `tensor_manifest`, a text frame where a tensor frame belongs, or a frame over 100 MB) does the same through `release_refused_result`. A disconnect requeues every task the worker held (`handle_worker_disconnect`), and a `task_assign` that never left requeues at once (`requeue_after_dispatch_failure`; log `Task <id> requeued after dispatch send failure to worker <w>`). Anything else waits for the 120s reassignment sweep. juniper-ml's `docs/REFERENCE.md` has the contracts; see also [API Reference — WS `/ws/v1/workers`](api/JUNIPER_CASCOR_API_REFERENCE.md#ws-wsv1workers).
 
 **Worker tip:** A `task_result` with `success=true` and no `weights` tensor is rejected by `submit_result` (checked before `validate_tensors`, so an empty `tensor_manifest` cannot skip it) — otherwise `_dispatch_to_remote_workers` rebuilds a randomly initialized `CandidateUnit` that can win N-best selection. `success=false` may omit weights.
 
@@ -354,9 +344,9 @@ Secret: `ANTHROPIC_API_KEY` (model auth). `id-token: write` is used too: the act
 | Worker handshake closes with `4008`                                   | `worker_id` failed `validate_register` regex/type checks     | Use a 1–64 char alphanumeric/`_`/`-` id starting alphanumeric; treat it as a display name only |
 | Worker registry admission closes with `4013`                          | Worker registry at capacity                                  | Reduce fleet size or raise the registry limit after checking expected worker count |
 | Worker `task_result` rejected / task stays pending                    | Wrong `worker_id` vs `assigned_worker_id`, or a bad tensor manifest | Ensure only the assignee submits; fix manifest `shape`/`dtype` (non-dict entries / empty `weights` are validation errors) |
-| Candidate round stalls ~120s after a bad worker `task_result`         | Schema/tensor reject left the task assigned until reassignment | `_reject_and_requeue_task` frees the worker and requeues immediately — check worker logs for validation errors |
-| Candidate round stalls ~120s while the worker still heartbeats after a bad frame | Soft binary abort left the worker busy (CONC-10 cannot reap) | `abort_in_flight_result` frees + requeues text/oversized/decode failures immediately — inspect the worker `error` JSON |
-| Candidate round stalls ~120s after a worker socket drops mid-result | In-flight task left assigned by the disconnect teardown | `handle_worker_disconnect` requeues clean closes immediately (log `requeued after worker … disconnect`); check worker/process exit and registry deregister logs |
+| Candidate round stalls ~120s after a bad worker `task_result`         | A second reject of the same task in a round leaves it assigned until reassignment | The first reject frees the worker and requeues at once; check worker logs for validation errors |
+| Candidate round stalls ~120s while the worker still heartbeats after a bad frame | A text or oversized frame with no task id, a late one, or a second in the round left the worker busy (CONC-10 cannot reap) | The first such refusal that names the held task frees and requeues it at once; an undecodable frame is a rejected result — inspect the worker `error` JSON |
+| Candidate round stalls ~120s after a worker socket drops mid-result | In-flight task left assigned by the disconnect teardown | `handle_worker_disconnect` requeues every task the worker held at once; check worker/process exit and registry deregister logs |
 | Candidate round stalls ~120s after `task_assign` while the worker still heartbeats | Dispatch `send_json`/`send_bytes` failed after `get_next_assignment`, leaving the worker busy | `requeue_after_dispatch_failure` frees + requeues immediately — grep for `Dispatch send failed for task` warnings |
 | Hidden-unit growth picks a near-random remote candidate | A `success=true` `task_result` was accepted with a missing/empty `weights` tensor | `submit_result` rejects success-without-weights ahead of `validate_tensors`; inspect worker result envelopes and the coordinator reject log |
 | Remote workers stay busy after a cancelled candidate round | `cancel_round` cleared pending maps but left registry `active_task_id` set | `cancel_round` captures busy workers before the clear and calls `complete_task(..., success=False)` per worker; if capacity is still stuck, check the worker's `active_task_id` in `/v1/workers` |

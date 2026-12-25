@@ -246,7 +246,7 @@ class TestRemoteDispatchCandidateIdMapping:
 
     @staticmethod
     def _make_result(candidate_id, round_id=None):
-        from api.workers.coordinator import TaskResult
+        from api.workers.shared_pool import TaskResult
 
         return TaskResult(
             task_id=f"task-{candidate_id}",

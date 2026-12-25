@@ -4,14 +4,14 @@ METRICS-MON R2.2.2 / seed-05: the canonical wire-protocol message types
 and binary-frame codec live in :mod:`juniper_cascor_protocol.worker`
 (published as ``juniper-cascor-protocol`` on PyPI). This module re-
 exports them for backwards compatibility with existing imports across
-``api/workers/``, ``api/websocket/worker_stream.py``, and the test
-suites — new code should prefer
+``api/workers/`` and the test suites — new code should prefer
 ``from juniper_cascor_protocol.worker import …``.
 
 What stays in this module:
 
 - :class:`WorkerProtocol` — imperative builder/validator helpers used by
-  the cascor server's worker_stream handler. The builders now reference
+  cascor's adapter onto the shared worker pool (``api.workers.shared_pool``).
+  The builders now reference
   :class:`MessageType` re-exported from the shared lib so the wire
   values stay single-sourced.
 - :class:`TaskAssignment`, :class:`TaskResultMessage` — typed dataclasses

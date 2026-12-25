@@ -62,10 +62,8 @@ import time
 from typing import TYPE_CHECKING, Callable, Iterable
 
 if TYPE_CHECKING:
+    from juniper_service_core.workers import WorkerCoordinator, WorkerRegistry
     from prometheus_client.core import Metric
-
-    from api.workers.coordinator import WorkerCoordinator
-    from api.workers.registry import WorkerRegistry
 
 logger = logging.getLogger("juniper_cascor.api.workers.metrics")
 
@@ -117,16 +115,16 @@ class WorkerRegistryCollector:
 
     def __init__(
         self,
-        registry: "WorkerRegistry",
+        registry: WorkerRegistry,
         *,
-        coordinator: "WorkerCoordinator | None" = None,
+        coordinator: WorkerCoordinator | None = None,
         time_source: Callable[[], float] = time.time,
     ) -> None:
         self._registry = registry
         self._coordinator = coordinator
         self._now = time_source
 
-    def collect(self) -> Iterable["Metric"]:  # noqa: D401 — prometheus_client interface
+    def collect(self) -> Iterable[Metric]:  # noqa: D401 — prometheus_client interface
         """Snapshot the registry and emit per-worker gauge samples.
 
         Called by ``prometheus_client.REGISTRY`` on every ``/metrics``

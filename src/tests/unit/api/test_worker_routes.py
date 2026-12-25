@@ -4,16 +4,16 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from juniper_service_core.workers import WorkerRegistry
 
 from api.app import create_app
 from api.settings import Settings
-from api.workers.registry import WorkerRegistry
 
 
-@pytest.fixture(params=["own", "shared"])
-def client(request):
-    """Create a test client with lifecycle manager (lifespan runs), once per worker pool (JUNIPER_CASCOR_REMOTE_WORKERS_POOL)."""
-    settings = Settings(auto_start=False, remote_workers_pool=request.param)
+@pytest.fixture
+def client():
+    """Create a test client with lifecycle manager (lifespan runs)."""
+    settings = Settings(auto_start=False)
     app = create_app(settings)
     with TestClient(app) as c:
         yield c

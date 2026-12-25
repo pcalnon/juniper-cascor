@@ -159,7 +159,7 @@ class TestWorkerRegistryCollector:
 
     def _build_registry_with_two_workers(self):
         """Populate a fake registry: w1 fully-instrumented, w2 heartbeat-only."""
-        from api.workers.registry import WorkerRegistry
+        from juniper_service_core.workers import WorkerRegistry
 
         reg = WorkerRegistry(heartbeat_timeout=30.0)
         # w1 — fully-instrumented worker (R4.4 fields populated).
@@ -267,8 +267,9 @@ class TestWorkerRegistryCollector:
 
     def test_single_sample_window_omits_percentiles(self):
         """Window with <2 samples skips p50/p95 emission for that worker."""
+        from juniper_service_core.workers import WorkerRegistry
+
         from api.workers.metrics import WorkerRegistryCollector
-        from api.workers.registry import WorkerRegistry
 
         reg = WorkerRegistry()
         reg.register("solo", capabilities={})
@@ -415,10 +416,11 @@ class TestLifecycleStepDurationCallback:
 class TestPendingTasksGaugeAudit_4_2:
     """Audit-doc §4.2 — ``juniper_cascor_pending_tasks`` bridge gauge.
 
-    The pre-existing :class:`api.workers.coordinator.WorkerCoordinator`
-    tracks in-flight tasks in an internal ``_pending_tasks`` dict that
-    was JSON-only (no Prometheus surface) until this audit follow-up.
-    The corresponding ``CascorPendingTasksSaturated`` alert
+    The coordinator (juniper-service-core's, behind cascor's
+    :class:`api.workers.shared_pool.SharedPoolCoordinator`) tracks in-flight
+    tasks in an internal ``_pending_tasks`` dict that was JSON-only (no
+    Prometheus surface) until this audit follow-up. The corresponding
+    ``CascorPendingTasksSaturated`` alert
     (juniper-deploy/prometheus/alert_rules.yml) carried an
     ``absent_over_time(...) == 0`` inertness guard while the bridge
     was missing.
@@ -439,36 +441,18 @@ class TestPendingTasksGaugeAudit_4_2:
         return out
 
     def _build_coordinator_with_n_pending(self, n: int):
-        """Inject ``n`` pending tasks into a freshly-constructed coordinator.
+        """Queue ``n`` tasks on a freshly-constructed coordinator with no workers.
 
-        The coordinator's full ``submit_tasks`` flow requires a round-id
-        and websocket dispatch; for a unit test we inject directly into
-        ``_pending_tasks`` under the lock to avoid the integration
-        surface. ``pending_tasks_count()`` only reads the dict size, but
-        ``cancel_round()`` walks the entries to release registry busy-state,
-        so the stand-in must expose the real task surface rather than a bare
-        ``object()``.
+        ``submit_tasks`` queues each task; with no worker registered none is
+        dispatched, so ``pending_tasks_count()`` reads ``n``.
         """
-        from api.workers.coordinator import WorkerCoordinator
-        from api.workers.registry import WorkerRegistry
+        from juniper_service_core.workers import WorkerRegistry
 
-        class _PendingTaskStub:
-            """Minimal stand-in for ``coordinator.PendingTask``.
-
-            Models the attributes the coordinator reads off a pending entry,
-            with the same defaults as the real dataclass — a freshly submitted
-            task is unassigned and not yet complete.
-            """
-
-            def __init__(self) -> None:
-                self.assigned_worker_id = None
-                self.completed = False
+        from api.workers.shared_pool import CascorWorkerTaskProtocol, SharedPoolCoordinator
 
         reg = WorkerRegistry(heartbeat_timeout=30.0)
-        coord = WorkerCoordinator(registry=reg)
-        with coord._lock:  # noqa: SLF001 — test poke under the same lock
-            for i in range(n):
-                coord._pending_tasks[f"task-{i}"] = _PendingTaskStub()  # type: ignore[assignment]
+        coord = SharedPoolCoordinator(reg, CascorWorkerTaskProtocol())
+        coord.submit_tasks("round-1", [{"candidate_index": i, "candidate_data": {}, "training_params": {}} for i in range(n)], {})
         return coord, reg
 
     def test_pending_tasks_count_returns_dict_size(self):
@@ -498,8 +482,9 @@ class TestPendingTasksGaugeAudit_4_2:
 
     def test_collector_omits_pending_tasks_when_no_coordinator(self):
         """Without ``coordinator=``, the gauge is silently skipped (back-compat)."""
+        from juniper_service_core.workers import WorkerRegistry
+
         from api.workers.metrics import WorkerRegistryCollector
-        from api.workers.registry import WorkerRegistry
 
         reg = WorkerRegistry(heartbeat_timeout=30.0)
         collector = WorkerRegistryCollector(reg)  # NO coordinator
@@ -509,8 +494,9 @@ class TestPendingTasksGaugeAudit_4_2:
 
     def test_collector_skips_gauge_on_coordinator_exception(self):
         """If the coordinator raises during count read, scrape continues."""
+        from juniper_service_core.workers import WorkerRegistry
+
         from api.workers.metrics import WorkerRegistryCollector
-        from api.workers.registry import WorkerRegistry
 
         class _BrokenCoordinator:
             def pending_tasks_count(self) -> int:

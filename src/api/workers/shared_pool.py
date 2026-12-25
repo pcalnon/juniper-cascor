@@ -1,16 +1,14 @@
-"""cascor's adapter onto juniper-service-core's worker pool (stage 3 of the worker-pool migration).
+"""cascor's adapter onto juniper-service-core's worker pool, which serves ``/ws/v1/workers``.
 
-``JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared`` serves ``/ws/v1/workers`` from juniper-service-core's
-registry, coordinator and stream instead of cascor's own (``api.workers.coordinator``,
-``api.workers.registry``, ``api.websocket.worker_stream``). The default, ``own``, leaves cascor's pool
-as it is. The plan is juniper-ml's
-``notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md``; the row numbers
-below are its §3 table's.
+Stage 3 of the worker-pool migration added it beside cascor's own pool, stage 4 made it the default, and
+stage 5 deleted cascor's own registry, coordinator and stream, so it is the only pool. The plan is
+juniper-ml's ``notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md``; the row
+numbers below are its §3 table's.
 
 What cascor supplies to the shared pool:
 
 * :class:`CascorWorkerTaskProtocol` (rows 1, 2, 13 and 16): the ``task_assign`` envelope and tensor
-  frames exactly as cascor's own coordinator builds them, so the wire does not change (ruling Q8), and
+  frames exactly as cascor's deleted coordinator built them, so the wire did not change (ruling Q8), and
   cascor's result checks, run in ``parse_result``.
 * :class:`SharedPoolCoordinator`: service-core's coordinator with the two calls the cascade makes,
   ``submit_tasks(round_id, tasks, tensors)`` and ``collect_results(timeout)``, kept in cascor's shape, so
@@ -21,6 +19,7 @@ What cascor supplies to the shared pool:
 
 import dataclasses
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -28,17 +27,35 @@ from fastapi import FastAPI
 from juniper_service_core.websocket import attach_worker_pool
 from juniper_service_core.workers import ParsedResult, PendingTask, WorkerCoordinator, WorkerRegistry
 
-from api.workers.coordinator import TaskResult
 from api.workers.protocol import BinaryFrame, WorkerProtocol
 
 logger = logging.getLogger("juniper_cascor.api.workers.shared_pool")
 
-#: ``JUNIPER_CASCOR_REMOTE_WORKERS_POOL`` values.
-POOL_OWN = "own"
-POOL_SHARED = "shared"
-
 #: The connection bucket and ``connection_established`` channel cascor's dashboards read (row 19, ruling Q9).
 WORKERS_ENDPOINT = "workers"
+
+
+@dataclass
+class TaskResult:
+    """A validated result from a remote worker, as the cascade reads it."""
+
+    task_id: str
+    candidate_id: int
+    candidate_uuid: str
+    correlation: float
+    success: bool
+    epochs_completed: int
+    activation_name: str
+    all_correlations: list[float]
+    numerator: float
+    denominator: float
+    best_corr_idx: int
+    tensors: dict[str, np.ndarray]
+    error_message: str | None = None
+    # ISSUE-319 (defect #4): the round of the task the coordinator dispatched, set by
+    # SharedPoolCoordinator.collect_results. The cascade (_dispatch_to_remote_workers) drops a result
+    # whose round is not the current one, so a late result cannot leak into a later round.
+    round_id: str | None = None
 
 
 class CascorWorkerTaskProtocol:
@@ -49,7 +66,7 @@ class CascorWorkerTaskProtocol:
     """
 
     def build_assignment(self, task: PendingTask) -> tuple[dict[str, Any], list[bytes]]:
-        """Build the ``task_assign`` envelope and one frame per tensor, as cascor's own coordinator does."""
+        """Build the ``task_assign`` envelope and one frame per tensor, the wire cascor's workers speak."""
         payload = task.payload
         tensor_manifest: dict[str, dict[str, Any]] = {}
         frames: list[bytes] = []
@@ -79,7 +96,7 @@ class CascorWorkerTaskProtocol:
         """Run cascor's result checks and build its ``TaskResult``; ``None`` rejects the result.
 
         The checks are cascor's own, in its order: the schema, then each frame's decode (a frame that does not
-        decode is a reject here, where cascor's stream aborts the result; row 1), a success without weights,
+        decode is a reject here, where cascor's deleted stream aborted the result; row 1), a success without weights,
         then the tensors against the manifest. ``score`` is the correlation and ``duration`` the reported
         training time, the anomaly detector's inputs (row 16).
         """
@@ -130,7 +147,7 @@ class CascorWorkerTaskProtocol:
 
 
 class SharedPoolCoordinator(WorkerCoordinator):
-    """service-core's coordinator, called by the cascade as cascor's own coordinator is.
+    """service-core's coordinator, called by the cascade as cascor's deleted coordinator was.
 
     Only the cascade's two calls take cascor's shape; the stream drives everything else through
     service-core's API unchanged.

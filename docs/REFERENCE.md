@@ -3,7 +3,7 @@
 **Project**: juniper-cascor — Cascade Correlation Neural Network backend
 **Author**: Paul Calnon
 **License**: MIT License
-**Last Updated**: 2026-12-14
+**Last Updated**: 2026-12-25
 
 Reference material relocated **verbatim** out of `AGENTS.md` under the shared-session-memory plan
 (juniper-ml plan §P5 step e, Tier A). `AGENTS.md` is loaded into every session; this file is read on
@@ -67,11 +67,9 @@ juniper-cascor/
 │   │   │   ├── manager.py            #     WebSocketManager (connections, broadcast)
 │   │   │   ├── control_stream.py     #     /ws/control (training commands)
 │   │   │   ├── training_stream.py    #     /ws/training (metrics stream)
-│   │   │   ├── worker_stream.py      #     /ws/v1/workers (remote worker protocol)
 │   │   │   └── messages.py           #     Message builders
 │   │   ├── workers/                  #   Remote WebSocket worker system
-│   │   │   ├── registry.py           #     WorkerRegistry (pool management)
-│   │   │   ├── coordinator.py        #     WorkerCoordinator (task dispatch)
+│   │   │   ├── shared_pool.py        #     Adapter onto juniper-service-core's pool (/ws/v1/workers)
 │   │   │   ├── protocol.py           #     Wire protocol (JSON + binary)
 │   │   │   ├── security.py           #     Worker authentication
 │   │   │   └── audit.py              #     Worker audit logging
@@ -322,7 +320,7 @@ Three WebSocket channels provide real-time communication.
 - **Authentication**: API key; rejects browser Origin headers
 - **Purpose**: Worker registration, heartbeat, task assignment, result collection
 - **Message format**: JSON envelope + binary numpy frames (up to 100MB)
-- **Handler**: `api.websocket.worker_stream.worker_stream_handler()`
+- **Handler**: juniper-service-core's `worker_stream_handler`, mounted by `build_worker_router(path="/ws/v1/workers")` in `api.app`, with cascor's adapter `api.workers.shared_pool`
 
 ### WebSocketManager
 
@@ -353,8 +351,9 @@ Distributed candidate training via WebSocket workers.
 
 | Component | Module | Purpose |
 |-----------|--------|---------|
-| `WorkerRegistry` | `api.workers.registry` | Worker pool management (register, deregister, health) |
-| `WorkerCoordinator` | `api.workers.coordinator` | Task dispatch, monitoring, result collection |
+| `WorkerRegistry` | `juniper_service_core.workers` | Worker pool management (register, deregister, health) |
+| `SharedPoolCoordinator` | `api.workers.shared_pool` | juniper-service-core's `WorkerCoordinator` in the cascade's shape: task dispatch, monitoring, result collection |
+| `CascorWorkerTaskProtocol` | `api.workers.shared_pool` | Builds `task_assign` and runs cascor's result checks |
 | Worker Protocol | `api.workers.protocol` | Wire format: JSON envelope + binary numpy frames |
 | Worker Security | `api.workers.security` | Authentication, token management |
 | Worker Audit | `api.workers.audit` | Audit logging for worker operations |
@@ -371,40 +370,15 @@ Distributed candidate training via WebSocket workers.
 8. Task reassignment on worker failure (default 120s timeout)
 9. Session teardown calls `coordinator.handle_worker_disconnect(worker_id)` -- which requeues any in-flight task, then deregisters the worker and drops its send callback -- and clears `AnomalyDetector` history for that `worker_id` (`clear_worker`) so reconnect churn cannot grow `_worker_history` without bound or let a recycled id inherit stale anomaly signals
 
-**Result ownership & tensor validation** (`WorkerCoordinator.submit_result` / `WorkerProtocol.validate_tensors`):
+**Results, recovery and the sweep** are juniper-service-core's pool's, documented in juniper-ml's `docs/REFERENCE.md` (§ Shared Service-Core Contracts and its worker-pool sections). cascor supplies the result checks in `CascorWorkerTaskProtocol.parse_result`: the schema, each frame's decode, a `success=True` result with missing or empty `weights` (rejected before `validate_tensors`, so the cascade never builds a candidate from random-init weights that carries a claimed correlation), then `validate_tensors`. A rejected result frees the worker and requeues the task once per task per round. Details: [`docs/api/JUNIPER_CASCOR_API_REFERENCE.md`](../docs/api/JUNIPER_CASCOR_API_REFERENCE.md) § WS `/ws/v1/workers`.
 
-- Only the worker recorded in `PendingTask.assigned_worker_id` may complete a task. A peer / stale / wrong `worker_id` is rejected (`False`); the task stays incomplete under the original assignee, and nothing is freed: the submitting worker's registry slot keeps whatever task it holds now (juniper-cascor#793; a late valid result for a task the sweep took back arrives while its sender computes its next task).
-- A result for a task whose `assigned_worker_id` is `None` (the pre-dispatch / post-requeue window) is rejected **without** freeing the submitter's busy slot, so an unrelated active assignment is not wiped.
-- `validate_tensors` returns validation errors (does not raise) for non-dict manifest entries, missing `shape` / `dtype`, empty `weights` (`Tensor weights: empty array` instead of a zero-size `np.max`), shape/dtype mismatches, and NaN/Inf / magnitude violations -- keeping the WebSocket result path from crashing the coordinator session.
-- A `success=True` result with a missing or empty `weights` tensor is rejected, checked **before** `validate_tensors` so an empty / absent `tensor_manifest` cannot skip the guard. Otherwise `_dispatch_to_remote_workers` rebuilds a `CandidateUnit` at random-init parameters that still carries the worker's claimed correlation, poisoning N-best selection. `success=False` may legitimately omit weights. This guard frees the worker and requeues the task, like the schema and tensor rejects.
-- **A rejected result is requeued once per task per round** (juniper-cascor#792). The schema, weightless-success and tensor rejects are deterministic, and the requeued task carries the same seed and tensors, so `_reject_and_requeue_task` frees and requeues only while `PendingTask.fast_reclaims` is below `_MAX_FAST_RECLAIMS` (1), the counter R53-F1's `release_refused_result` also spends. A further reject leaves the task with its worker until the 120s sweep, a new round or `cancel_round`. Log line: `Task <id> rejected again from worker <w> — it stays assigned until the reassignment sweep`.
+**One pool since 0.16.0.** Stages 3 to 5 of juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `/ws/v1/workers` is served by juniper-service-core's registry, coordinator and stream (`juniper-service-core>=0.8.1`; 0.8.0 logs every worker disconnect as an ERROR) through `api.workers.shared_pool`. Stage 4 made it the default (0.15.0); stage 5 deleted cascor's own pool (`api.workers.coordinator`, `api.workers.registry`, `api.websocket.worker_stream`), so rolling back now takes a release. `JUNIPER_CASCOR_REMOTE_WORKERS_POOL` accepts only `shared`; `own` fails startup.
 
-**In-flight task recovery** -- four distinct immediate-requeue paths on `WorkerCoordinator`, each with its own trigger and log line (do not assume any failure waits 120s), and a fifth that is keyed and capped (`release_refused_result`, under the receive-site guards below):
-
-| Trigger | Method | Worker released via | Log line |
-|---------|--------|---------------------|----------|
-| Schema / tensor-manifest reject inside `submit_result` | `_reject_and_requeue_task` | `complete_task(..., success=False)` | `Task <id> requeued after rejected result from worker <w>` |
-| Soft `task_result` binary-frame abort (text instead of bytes, frame over 100 MB, `BinaryFrame.decode` `ValueError`) | `abort_in_flight_result` | `complete_task(..., success=False)` | `Task <id> requeued after soft result-frame abort from worker <w>` |
-| Clean WebSocket close, including mid-binary-frame | `handle_worker_disconnect` | `registry.deregister` + `unregister_send_callback` | `Task <id> requeued after worker <w> disconnect` |
-| `task_assign` never delivered (`send_json` / `send_bytes` raised after `get_next_assignment`) | `requeue_after_dispatch_failure` | `complete_task(..., success=False)` | `Task <id> requeued after dispatch send failure to worker <w>` |
-
-- All four clear `assigned_worker_id`, refresh `dispatched_at`, and append to `_unassigned_tasks`; each is a no-op if the task is already completed or already queued.
-- `handle_worker_disconnect` is called from the worker-stream session `finally` and holds `self._lock` across the requeue **and** the deregister (CONC-10 lock discipline), so a concurrent `get_next_assignment` cannot land a task on a worker about to disappear.
-- `_try_dispatch_task` wraps `send_json` **and** the `send_bytes` frame loop in one `try`, so a partial-send failure is caught too; it logs `Dispatch send failed for task <id> to worker <w> — requeueing` before the rollback. The per-connection `_make_send_callback` only returns `False` on failure and performs no coordinator rollback.
-- Receive-site guards reject non-object JSON and a malformed / over-32-entry `tensor_manifest` before binary receive, with an in-band error. Non-object JSON and a `tensor_manifest` that is not an object do **not** requeue (unlike the per-frame guards, which route through `_abort_soft_result_frame`), so recovery there still falls back to disconnect or the 120s timeout.
-- **A refused result that names the held task frees its worker once per task per round** (R53-F1, the Overtoad's rulings S23-Q1 and S24-Q1, as in juniper-service-core's pool). An over-32-entry `tensor_manifest` calls `release_refused_result(worker_id, task_id)` with the id the result names. When the coordinator has that task assigned to the worker, the worker's registry slot holds that task or nothing, and the task was not freed this way before in the round (`PendingTask.fast_reclaims` below `_MAX_FAST_RECLAIMS`, 1), the task goes to the tail of `_unassigned_tasks` and the worker is freed (`complete_task(..., success=False)`), so the dispatch after the result hands it the next task, or the same one when no other is queued. The slot can be empty while the assignment stands: a soft abort naming an unknown id frees the slot without requeueing, and a disconnect can then drop the worker's entry; freeing there takes nothing back. Log line: `Task <id> requeued after a refused result from worker <w>`. Frames the worker still sends after the refusal are logged as strays and ignored.
-- Nothing is released, and a worker that holds a task keeps it until the 120s sweep, a new round or `cancel_round`, when such a result names no task (no `task_id`, or `null`), an id of no task, or a task the coordinator has assigned to another worker or to none (a late copy of a dropped task, another worker's task, a finished one); when the worker's registry slot holds a different task (freeing would clear that task's slot); and at a second refusal of the same task in a round. A worker whose slot still names a task that a soft abort took from it and the coordinator has since given another worker is freed by none of those three, as before; its disconnect frees it. A result with no `task_id` that reaches `submit_result` is rejected as an unknown id and frees nothing either (ruling S24-Q1).
-- Heartbeat / stale-worker reaping (`_check_stale_workers`) fires after `JUNIPER_CASCOR_REMOTE_WORKERS_HEARTBEAT_TIMEOUT` (default 30s); the orphaned-assignment fallback (`_check_task_timeouts`) after `JUNIPER_CASCOR_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT` (default 120s). The fallback requeues the timed-out task (once: it never queues a task twice) and frees its worker only while the worker's registry slot still holds that task, as juniper-service-core's pool does; a worker that has since been handed another task keeps it.
-- **Round cancellation** -- `cancel_round` captures every worker still holding an in-flight assignment **before** clearing the coordinator maps, then calls `registry.complete_task(worker_id, success=False)` for each. Without that release the worker stays busy forever: `assign_task` keeps returning `False`, `get_next_assignment` refuses it work, and `_check_task_timeouts` cannot help because pending tracking is already gone.
-- Details: [`docs/api/JUNIPER_CASCOR_API_REFERENCE.md`](../docs/api/JUNIPER_CASCOR_API_REFERENCE.md) § WS `/ws/v1/workers`.
-
-**The shared pool** (`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared`, the default since stage 4; everything above is `own`, cascor's pool). Stages 3 and 4 of juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`: `/ws/v1/workers` is served by juniper-service-core's registry, coordinator and stream (`juniper-service-core>=0.8.1`; 0.8.0 logs every worker disconnect as an ERROR) through `api.workers.shared_pool`. Setting `JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own` is the rollback; no release is needed. Stage 5 deletes `own`.
-
-- The wire does not change. `CascorWorkerTaskProtocol` builds the same `task_assign` envelope and frames and runs the same result checks (schema, frame decode, weightless success, `validate_tensors`), so any juniper-cascor-worker that works against `own` works against `shared`.
+- The wire does not change. `CascorWorkerTaskProtocol` builds the same `task_assign` envelope and frames and runs the same result checks (schema, frame decode, weightless success, `validate_tensors`), so any juniper-cascor-worker that worked against cascor's deleted pool works against this one.
 - The cascade's calls do not change: `SharedPoolCoordinator.submit_tasks(round_id, tasks, tensors)` and `collect_results(timeout)` keep cascor's shape, and each `TaskResult.round_id` is the round of the task the coordinator dispatched.
 - Kept from cascor: the global admission cap (`WorkerAdmission` over `WebSocketManager.try_admit`), the `"workers"` bucket and channel, the rate limiter, audit logger and worker metrics, the `/v1/workers` routes and the Prometheus bridge.
-- What differs, each by the plan's rulings: a frame that does not decode, and a `tensor_manifest` that is not an object, are rejected results (`result_ack` `rejected`), requeued once per task per round like every reject (rows 1 and 13); a text frame where a tensor frame belongs, or a frame over 100 MB, is released keyed and capped like the over-32 refusal, so an id-less or late one frees nothing (row 4); one result's frames may not sum past `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` (100 MiB; row 12); a disconnect requeues every task the coordinator assigned to the worker (row 8); the anomaly detector is service-core's (`score` for `correlation`, row 16); refusal texts differ (row 21).
-- `src/tests/unit/api/test_worker_pool_switch.py` drives `/ws/v1/workers` through `create_app` under both values, with the ruled differences asserted per pool.
+- What differs from cascor's deleted pool, each by the plan's rulings: a frame that does not decode, and a `tensor_manifest` that is not an object, are rejected results (`result_ack` `rejected`), requeued once per task per round like every reject (rows 1 and 13); a text frame where a tensor frame belongs, or a frame over 100 MB, is released keyed and capped like the over-32 refusal, so an id-less or late one frees nothing (row 4); one result's frames may not sum past `JUNIPER_CASCOR_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE` (100 MiB; row 12); a disconnect requeues every task the coordinator assigned to the worker (row 8); the anomaly detector is service-core's (`score` for `correlation`, row 16); refusal texts differ (row 21).
+- `src/tests/unit/api/test_worker_pool.py` drives `/ws/v1/workers` through `create_app`, asserting each ruled behavior.
 
 ---
 

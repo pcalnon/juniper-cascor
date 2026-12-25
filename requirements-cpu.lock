@@ -75,7 +75,7 @@ cycler==0.12.1
     # via
     #   -c requirements.lock
     #   matplotlib
-fastapi==0.168.4
+fastapi==0.168.5
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)

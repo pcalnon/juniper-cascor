@@ -123,8 +123,8 @@ dependencies = [
     # truncating. cascor's own APIKeyAuth and FailedAuthThrottle are its
     # copies in src/api/security.py, fixed by #689, #710 and #757, so this
     # floor is consistency with the lock and the siblings. Floor 0.8.0
-    # (PyPI, 2026-12-21): JUNIPER_CASCOR_REMOTE_WORKERS_POOL=shared serves
-    # /ws/v1/workers from service-core's worker pool, which needs 0.8.0's
+    # (PyPI, 2026-12-21): /ws/v1/workers is served from service-core's
+    # worker pool (cascor's own was deleted in stage 5), which needs 0.8.0's
     # admission hook, endpoint name, total-byte budget and RoundResult
     # (src/api/workers/shared_pool.py). Floor 0.8.1 (PyPI, 2026-12-24): the
     # shared pool logs a worker disconnect at INFO, where 0.8.0 logged an
