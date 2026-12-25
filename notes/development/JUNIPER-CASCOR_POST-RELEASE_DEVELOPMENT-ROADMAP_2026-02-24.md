@@ -524,6 +524,16 @@ These items were identified during the 2026-02-05 source code review. They repre
 
 ---
 
+#### ENH-009: Candidate Objective and Candidate Optimizer Metaparameters
+
+**Status**: DESIGN (2026-12-24) - no code changed
+**Source**: The Overtoad's direction of 2026-12-24; `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md`
+**Tracked by**: the Cambium sub-project (`juniper-cambium/notes/JUNIPER_2026-12-23_JUNIPER-CAMBIUM_SUB-PROJECT-PLAN-AND-STATUS.md`)
+
+**Description**: Make two hard-coded properties of candidate training selectable (parameter, environment variable, REST API, juniper-canopy). `candidate_objective`: the normalized Pearson correlation (current, the default) or the covariance of Fahlman and Lebiere's paper. `candidate_optimizer_type`: plain gradient ascent (current, the default) or quickprop, the paper's rule. The design lists further values to consider. ENH-006's optimizer registry, which serves the output layer today, is the precedent.
+
+---
+
 ### 4.3 Network Architecture
 
 #### CAS-008: Network Hierarchy Management
