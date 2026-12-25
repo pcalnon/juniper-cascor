@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-25
+
 ### Removed
 
 - **cascor's own worker pool is deleted; `/ws/v1/workers` is served only by juniper-service-core's** (stage 5 of
