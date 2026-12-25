@@ -29,7 +29,7 @@ cuda-toolkit==13.2.2
     # via torch
 cycler==0.12.1
     # via matplotlib
-fastapi==0.168.4
+fastapi==0.168.5
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
