@@ -434,8 +434,18 @@ _PROJECT_LOG_DIR_NAME_DEFAULT = "logs"
 # (api/service_launcher.py and api/observability.py, both _resolve_log_dir), which reads it at call
 # time so the override holds even on their ImportError fallback path.
 _PROJECT_LOG_DIR_OVERRIDE = os.environ.get("JUNIPER_CASCOR_LOG_DIR", "").strip()
+#
+# LR-40 (juniper-ml logging requirements, cascor#814): an INSTALLED copy -- the juniper-cascor-model
+# wheel the distributed worker imports, or any pip install -- has no checkout, and the
+# checkout-relative default put its log inside the environment (<env>/lib/python3.14/logs, 305 MB on
+# one host). An installed copy defaults to $XDG_STATE_HOME/juniper/juniper-cascor/logs instead
+# (~/.local/state/... when unset; LR-C3). A checkout, and the image (which runs from /app/src), keep
+# <repo>/logs.
+_PROJECT_DIR_IS_INSTALLED = _PROJECT_SOURCE_DIR.name in ("site-packages", "dist-packages") or any(_PROJECT_DIR.is_relative_to(_prefix) for _prefix in {sys.prefix, sys.base_prefix})
 if _PROJECT_LOG_DIR_OVERRIDE:
     _PROJECT_LOG_DIR_DEFAULT = pathlib.Path(_PROJECT_LOG_DIR_OVERRIDE).expanduser()
+elif _PROJECT_DIR_IS_INSTALLED:
+    _PROJECT_LOG_DIR_DEFAULT = pathlib.Path(os.environ.get("XDG_STATE_HOME", "").strip() or os.path.expanduser("~/.local/state"), "juniper", "juniper-cascor", _PROJECT_LOG_DIR_NAME_DEFAULT)
 else:
     _PROJECT_LOG_DIR_DEFAULT = pathlib.Path(_PROJECT_DIR, _PROJECT_LOG_DIR_NAME_DEFAULT)
 

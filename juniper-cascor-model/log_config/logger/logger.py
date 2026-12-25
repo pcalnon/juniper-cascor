@@ -47,6 +47,7 @@
 #
 #
 #####################################################################################################################################################################################################
+import contextlib
 import datetime
 
 # import logging
@@ -56,8 +57,10 @@ import sys
 import traceback
 import uuid
 
-# from inspect import currentframe, getframeinfo, getouterframes
-from inspect import currentframe, getouterframes
+# `getouterframes` is deliberately NOT imported: see `_frame_info` below. Re-introducing it (or
+# `inspect.stack`, which is `getouterframes(currentframe().f_back)`) puts an O(len(sys.modules))
+# scan back on every log record. A regression guard asserts its absence.
+from inspect import currentframe
 from logging import addLevelName
 
 import yaml
@@ -136,6 +139,9 @@ class Logger(logging.getLoggerClass()):
     _logging_file_path = _LOGGER_LOG_FILE_PATH
     _logging_file_name = _LOGGER_LOG_FILE_NAME
     _logging_file = os.path.join(_logging_file_path, _logging_file_name)
+    # PID of the process that last said, on stderr, that it cannot write the log file
+    # (LR-42 / ruling C7). Keyed by PID rather than a bool so a forked child says so once too.
+    _file_sink_failure_pid = None
 
     _prefix_name = _LOGGER_PREFIX_NAME
     _content_name = _LOGGER_CONTENT_NAME
@@ -157,6 +163,20 @@ class Logger(logging.getLoggerClass()):
     _level_name = _LOGGER_CONTENT_FIELD_NAMES_LEVELNAME
     _message_name = _LOGGER_CONTENT_FIELD_NAMES_MESSAGE
 
+    # RETIRED AS LEVEL STATE by P1.1 (cascor#573). These two are NO LONGER READ by the emit
+    # path -- ``_log_level`` is the single configured level, written by ``set_level`` and read by
+    # both ``isEnabledFor`` and ``_filter_by_level``. Do NOT wire either of them back into a
+    # filtering decision: that is precisely the two-state split P1.1 removed.
+    #
+    # They are retained rather than deleted only because their sole remaining consumer is the
+    # arc's instrument (juniper-ml util/ad-hoc/2026-09-02_logging_doc_refutation_probe.py), which
+    # reads them to demonstrate the historical split. Their deletion belongs with P2.2, which also
+    # removes ``_get_log_level`` / ``_get_log_level_check`` -- and is symbol loss, so it needs an
+    # enumerated ``Allow-Symbol-Loss:`` trailer.
+    #
+    # They could never disagree with ``_log_level`` anyway: all three derive from
+    # ``_LOG_CONFIG_LOG_LEVEL_NAME`` and move together with JUNIPER_CASCOR_LOG_LEVEL. Verified
+    # across four environments by juniper-ml util/ad-hoc/2026-09-11_p11_level_constants_probe.py.
     _level_logger_config = _LOGGER_LOG_LEVEL_LOGGING_CONFIG
     # _level_logger_name = "INFO"  # CASCOR-PERF-001: Was hardcoded, ignoring CASCOR_LOG_LEVEL env var
     _level_logger_name = _LOGGER_LOG_LEVEL_NAME  # CASCOR-PERF-001: Use configured value to respect CASCOR_LOG_LEVEL
@@ -183,6 +203,10 @@ class Logger(logging.getLoggerClass()):
     _frame_file = _LOGGER_PREFIX_FRAME_FILE_NAME
     _frame_line = _LOGGER_PREFIX_FRAME_LINE_NAME
     _frame_func = _LOGGER_PREFIX_FRAME_FUNC_NAME
+    #: Rendered in place of a frame field that cannot be resolved -- a one-frame-deep stack, or a
+    #: field name outside the three above. The predecessor raised IndexError in that case, from
+    #: inside a logging call; a log line must never be the thing that fails a training run.
+    _frame_unknown = "<unknown>"
 
     _log_level = _LOGGER_LOG_LEVEL_NAME
     # _check_log_level = None
@@ -199,6 +223,21 @@ class Logger(logging.getLoggerClass()):
     # _level_fatal = logging.getLevelName(60)
     _level_fatal = "FATAL"
 
+    # PERF (cascor#573, measured 2026-08-29): memoised level-name -> level-number map for the
+    # per-record filter. ``_filter_by_level`` previously ran ``is_valid_level`` twice and
+    # ``getLevelNumber`` twice per record -- roughly four ``_is_valid_level_name`` string
+    # validations -- costing **11.19 s across 646,016 calls, 13.2% of candidate-worker self time**,
+    # of which **91% were for records that were then discarded**. Levels are a closed set, so the
+    # answer is cacheable.
+    #
+    # Caches negatives (None) as well as hits, so a repeatedly-invalid level is also cheap.
+    #
+    # MUST be invalidated whenever a level is registered: ``__init_custom_log_levels`` calls
+    # ``addLevelName`` at RUNTIME (during ``Logger.__init__``), not only at import, so a level that
+    # resolves to None early can legitimately become valid later. Caching without invalidation
+    # would silently drop every record at a custom level. See ``_invalidate_level_cache``.
+    _level_number_cache: dict = {}
+
     _level_names = {
         "TRACE": _level_trace,
         "VERBOSE": _level_verbose,
@@ -209,33 +248,24 @@ class Logger(logging.getLoggerClass()):
         "CRITICAL": _level_critical,
         "FATAL": _level_fatal,
     }
-    _level_numbers = {
-        "TRACE": 1,
-        "VERBOSE": 5,
-        "DEBUG": 10,
-        "INFO": 20,
-        "WARNING": 30,
-        "ERROR": 40,
-        "CRITICAL": 50,
-        "FATAL": 60,
-    }
+    # P1.2 (cascor#573): DERIVED, not restated. This was a hardcoded literal table that happened
+    # to agree with the canonical one -- the same shape P1.1 removed for the configured level, one
+    # level up: the CLASS path (``_is_valid_level_number``, ``_get_level_number``,
+    # ``_get_level_name``) read this dict while the INSTANCE path read
+    # ``_LOGGER_LOG_LEVEL_NUMBERS_DICT``, two objects that merely happened to hold equal values.
+    #
+    # Verified equal before the swap, so no number changes here; what changes is that they can no
+    # longer DRIFT (juniper-ml util/ad-hoc/2026-09-12_p12_level_table_equivalence.py).
+    #
+    # Canonical source: ``cascor_constants/constants.py`` ``_PROJECT_LOG_LEVEL_NUMBER_*``, reaching
+    # this module through ``_PROJECT_… -> _LOG_CONFIG_… -> _LOGGER_LOG_LEVEL_NUMBERS_DICT``.
+    # A copy, not an alias: mutating one must not silently retarget the other.
+    _level_numbers = dict(_LOGGER_LOG_LEVEL_NUMBERS_DICT)
 
-    # P1.3 (cascor#573): REQUIRED here, not optional.
-    #
-    # candidate_unit.py's guard sites now read ``Logger.DEBUG`` / ``Logger.VERBOSE`` /
-    # ``Logger.TRACE``, and that file is byte-gated (juniper-cascor-model/tests/test_drift.py:27),
-    # so the package ships the identical source. This module, by contrast, is on
-    # ``_INTENTIONAL_DIVERGENCE`` (:31) and is NOT byte-compared -- so without these eight names
-    # the package's CandidateUnit would raise AttributeError on the first guard evaluation, i.e.
-    # on every candidate construction, while src/ stayed green. The byte-gate guarantees the
-    # CALLER is mirrored; nothing guarantees the CALLEE is.
-    #
-    # Derived from this module's own ``_level_numbers`` rather than from the canonical
-    # cascor_constants chain, so the package stays self-consistent regardless of how far this
-    # divergent copy has drifted. Values are identical to the canonical table today.
-    #
-    # Once decision 4's convergence lands (this file re-extracted, `_INTENTIONAL_DIVERGENCE`
-    # retired), this block is superseded by src's.
+    # P1.2(d): symbolic level numbers, so call sites can say ``Logger.TRACE`` instead of a bare
+    # ``1``. Deliberately distinct from the ``_level_trace = "TRACE"`` string attributes above --
+    # those carry level NAMES, these carry level NUMBERS, and conflating them is how
+    # ``isEnabledFor(level=5)  # TRACE`` (5 is VERBOSE) got written in candidate_unit.py.
     TRACE = _level_numbers["TRACE"]
     VERBOSE = _level_numbers["VERBOSE"]
     DEBUG = _level_numbers["DEBUG"]
@@ -257,7 +287,48 @@ class Logger(logging.getLoggerClass()):
         cls,
         frame=None,
     ):
-        return lambda name: getattr(getouterframes(frame)[1], name)
+        """Resolve the calling frame's file / line / function, without walking the stack.
+
+        This was ``getattr(getouterframes(frame)[1], name)``, which is the single most expensive
+        line in the trainer. Three costs compounded in it:
+
+        1. ``getouterframes`` builds a ``FrameInfo`` for EVERY frame on the stack and this only
+           ever wanted index ``[1]``. Each ``FrameInfo`` calls ``getframeinfo`` -> ``findsource``
+           -> ``inspect.getmodule``.
+        2. ``getmodule``'s cache-miss path runs ``for modname, module in sys.modules.copy()``
+           -- it copies and scans the entire module table per call, O(len(sys.modules)). Worse,
+           when the scan resolves nothing for a filename it never populates ``modulesbyfile`` for
+           it, so every later call rescans.
+        3. The returned closure re-walked the stack on EVERY field access.
+           ``_console_dict`` reads 2 fields and ``_file_dict`` reads 3, so a single log record
+           paid the full walk **five times**.
+
+        Measured at a realistic stack depth (12) with 1,333 modules loaded: **20,711 us** per
+        resolution, against **1.0 us** for the direct attribute reads below -- and native
+        profiling of the candidate workers attributed ~78% of their CPU to these ``inspect``
+        frames. It also scaled with ``len(sys.modules)``, which is what made the direct-CLI entry
+        point (1,871 modules) ~1.33x slower per candidate epoch than the service (1,410).
+
+        ``getouterframes(frame)[0]`` is ``frame`` itself and ``[1]`` is ``frame.f_back``, so the
+        target is just the caller. Every field this logger asks for has an O(1) equivalent:
+        ``FrameInfo.filename`` is ``getsourcefile(frame) or getfile(frame)``, and ``getfile`` on a
+        frame IS ``f_code.co_filename`` -- identical for any real source file, and the callers
+        ``os.path.basename`` it regardless. ``lineno`` and ``function`` map directly.
+
+        Resolved ONCE here rather than per field, which removes the 5x multiplier as well.
+        """
+        target = frame.f_back if frame is not None else None
+        if target is None:
+            # Previously an IndexError out of ``getouterframes(...)[1]`` whenever the stack was
+            # only one frame deep. A logging call must never raise, so degrade to a placeholder.
+            return lambda name: cls._frame_unknown
+        code = target.f_code
+        fields = {
+            cls._frame_file: code.co_filename,
+            cls._frame_line: target.f_lineno,
+            cls._frame_func: code.co_name,
+        }
+        return lambda name: fields.get(name, cls._frame_unknown)
 
     ####################################################################################################################################
     @classmethod
@@ -301,7 +372,18 @@ class Logger(logging.getLoggerClass()):
     # Define class methods to Test for valid log level name or number
     @classmethod
     def is_valid_level(cls, level=None) -> bool:
-        return cls._is_valid_level_name(level=level) or cls._is_valid_level_number(level == level)
+        # P1.1(c) (cascor#573): was ``_is_valid_level_number(level == level)``, which passed the
+        # BOOLEAN ``level == level`` -- always True except for NaN -- instead of ``level``. Since
+        # ``isinstance(True, int)`` and ``True == 1 == TRACE``, the predicate returned True for
+        # every input: ``is_valid_level("BANANA")`` and ``is_valid_level(None)`` were both True.
+        #
+        # Behaviour-preserving at both existing call sites (``_resolve_level_number``, :488/:489),
+        # which read ``getLevelNumber(level) if is_valid_level(level) else None``: ``getLevelNumber``
+        # already returned None for an invalid level, so the pair yielded None either way. The fix
+        # short-circuits instead, and makes the repo's only validity predicate able to say no --
+        # a prerequisite for P4-G4 ("an unknown level name must fail loudly at configuration time"),
+        # which is unimplementable while this returns True for everything.
+        return cls._is_valid_level_name(level=level) or cls._is_valid_level_number(level=level)
 
     @classmethod
     def _is_valid_level_name(
@@ -397,6 +479,17 @@ class Logger(logging.getLoggerClass()):
         cls,
         level=None,
     ) -> None:
+        """Set the configured level. **The single writer of the single configured level.**
+
+        P1.1 (cascor#573): ``cls._log_level`` is now read by BOTH the guard predicate
+        (``isEnabledFor`` -> ``get_level``) and the emit filter (``_log_at_level`` ->
+        ``_filter_by_level``). Before P1.1 this method wrote only the guard's copy while the emit
+        filter read ``_level_logger_name``, which was assigned once in the class body and never
+        written again -- so this method was a no-op for emission.
+
+        If a second configured-level attribute is ever added, it must be written HERE or not exist.
+        ``tests/unit/test_logger_level_state_reconciliation.py`` fails if the two paths diverge.
+        """
         if cls._is_valid_level_name(level=level):
             cls._log_level = level.upper() or _LOGGER_LOG_LEVEL_NAME
         elif cls._is_valid_level_number(level=level):
@@ -423,14 +516,47 @@ class Logger(logging.getLoggerClass()):
 
     ####################################################################################################################################
     @classmethod
+    def _invalidate_level_cache(cls) -> None:
+        """Drop the memoised level->number map. Call after ANY level registration.
+
+        ``addLevelName`` is invoked at runtime by ``__init_custom_log_levels``, so a name that
+        resolved to None before registration becomes valid after it. Without this, the negative
+        cache entry would persist and every record at that custom level would be silently
+        discarded -- a failure that produces no error and no output.
+        """
+        cls._level_number_cache.clear()
+
+    @classmethod
+    def _resolve_level_number(cls, level):
+        """Memoised ``getLevelNumber`` with the validity check folded in.
+
+        Returns the level number, or ``None`` when the level is invalid -- identical semantics to
+        the ``is_valid_level`` + ``getLevelNumber`` pair it replaces, including the None result
+        that makes ``_filter_by_level`` return False.
+        """
+        try:
+            return cls._level_number_cache[level]
+        except KeyError:
+            pass
+        except TypeError:
+            # Unhashable level (a list, say). Cannot be cached; resolve it the slow way rather
+            # than raising out of a logging call.
+            return cls.getLevelNumber(level) if cls.is_valid_level(level=level) else None
+        num = cls.getLevelNumber(level) if cls.is_valid_level(level=level) else None
+        cls._level_number_cache[level] = num
+        return num
+
+    @classmethod
     def _filter_by_level(cls, level=None, log_level=None) -> bool:
         # CASCOR-PERF-003: Fixed bug where is_valid_level() result (boolean) was passed
         # to getLevelNumber() instead of the actual level name/number.
         # Validate first, then get the number from the original level value.
-        if not cls.is_valid_level(level=level) or not cls.is_valid_level(level=log_level):
-            return False
-        valid_level_num = cls.getLevelNumber(level)
-        valid_loglevel_num = cls.getLevelNumber(log_level)
+        #
+        # PERF (cascor#573): the validate-then-resolve pair is memoised in _resolve_level_number.
+        # Semantics are unchanged -- an invalid level still yields None and therefore False -- but
+        # the steady state is two dict lookups instead of four string validations.
+        valid_level_num = cls._resolve_level_number(level)
+        valid_loglevel_num = cls._resolve_level_number(log_level)
         if valid_level_num is None or valid_loglevel_num is None:
             return False
         # Message should only be logged if message_level >= configured_log_level
@@ -441,26 +567,71 @@ class Logger(logging.getLoggerClass()):
     # Define Logger class log level Logging with Filtering methods
     @classmethod
     def _log_at_level(cls, frame=None, tsp=None, level=None, message=None, args=None) -> None:
-        if cls._filter_by_level(
-            level=level,
-            log_level=cls._get_log_level_check(config_lvl=cls._level_logger_config, norm_lvl=cls._level_logger_name)(cls.is_configured()),
-        ):
+        # P1.1(b) (cascor#573): the emit filter reads ``_log_level`` -- the SAME value
+        # ``set_level`` writes and ``isEnabledFor`` reads. It previously resolved its threshold
+        # from ``_level_logger_config`` / ``_level_logger_name``, neither of which ``set_level``
+        # ever wrote and the latter of which was assigned once in the class body and never again.
+        # ``Logger.set_level(...)`` -- called on construction by candidate_unit.py:188 and :297 --
+        # was therefore a NO-OP for emission: it opened every guard while the records behind them
+        # were still discarded. A correct guard and a broken guard produced the same log, which is
+        # why this is verified by probe (tests/unit/test_logger_level_state_reconciliation.py)
+        # rather than by log inspection.
+        if cls._filter_by_level(level=level, log_level=cls._log_level):
             # Lazy formatting: only interpolate %s args when the message passes the level filter
             if args:
                 message = message % args
             _console_message = cls._logging_message(cls._formatter_string_console, cls._console_dict)
             _file_message = cls._logging_message(cls._formatter_string_file, cls._file_dict)
             print(f"+{_console_message(frame, tsp, level, message)}")
-            # juniper-cascor-model: file logging is best-effort. In deployments where the
-            # derived log directory does not exist or is not writable (e.g. the distributed
-            # worker), ensure the directory then degrade to console-only rather than raising
-            # — a missing log file must never fail a candidate-training task (CW-05 gap #3).
+            _line = f"+{_file_message(frame, tsp, level, message)}\n"
             try:
-                os.makedirs(os.path.dirname(cls._logging_file), exist_ok=True)
-                with open(cls._logging_file, "a") as f:
-                    f.write(f"+{_file_message(frame, tsp, level, message)}\n")
-            except OSError:
-                pass
+                try:
+                    with open(cls._logging_file, "a") as f:
+                        f.write(_line)
+                except FileNotFoundError:
+                    # The log directory may legitimately not exist yet:
+                    #   * a fresh checkout or `git worktree add` has no `logs/`, and
+                    #     `_logging_file` is resolved from the checkout root at IMPORT
+                    #     time (see the class attribute above), so the very first
+                    #     classmethod log call crashed the process before anything
+                    #     else could run;
+                    #   * `JUNIPER_CASCOR_LOG_DIR` (Q-6) lets an operator point the log
+                    #     somewhere new, which makes "directory does not exist" a
+                    #     first-class case rather than an edge one.
+                    # `Logger.__init__` does create the directory, but only inside its
+                    # dictConfig branch -- and classmethod calls can precede any
+                    # instance being constructed. Create on demand and retry once;
+                    # this costs nothing on the (overwhelmingly common) happy path.
+                    os.makedirs(os.path.dirname(cls._logging_file) or ".", exist_ok=True)
+                    with open(cls._logging_file, "a") as f:
+                        f.write(_line)
+            except OSError as exc:
+                # LR-42 / ruling C7 (cascor#814): the file is best-effort. A read-only filesystem,
+                # a permission error or a full disk must never raise into the caller -- training
+                # continues, in the service and the CLI alike. The record above already reached
+                # the console; say once per process that the file is not being written.
+                cls._report_file_sink_failure(cls._logging_file, exc)
+
+    @classmethod
+    def _report_file_sink_failure(cls, path, exc) -> None:
+        if cls._file_sink_failure_pid == os.getpid():
+            return
+        cls._file_sink_failure_pid = os.getpid()
+        print(f"juniper-cascor: cannot write log file {path} ({type(exc).__name__}: {exc}); logging to the console only", file=sys.stderr)
+
+    def _dict_config_without_file_handlers(self, exc, file_handler_names) -> None:
+        # LR-42 / ruling C7 (cascor#814): a file handler that cannot open its file (read-only filesystem,
+        # permission, full disk) must not stop a network from being built. Say so once on stderr, drop the
+        # file handlers and configure the rest. Any other configuration error still raises.
+        if not file_handler_names or not isinstance(exc.__cause__, OSError):
+            raise exc
+        Logger._report_file_sink_failure(os.path.join(self.log_file_path, self.log_file_name), exc.__cause__)
+        for handler_name in file_handler_names:
+            del self.logger_configs["handlers"][handler_name]
+        for section in [*self.logger_configs.get("loggers", {}).values(), self.logger_configs.get("root")]:
+            if isinstance(section, dict) and "handlers" in section:
+                section["handlers"] = [h for h in section["handlers"] if h not in file_handler_names]
+        self.config.dictConfig(self.logger_configs)
 
     ####################################################################################################################################
     # Define logging methods
@@ -664,14 +835,38 @@ class Logger(logging.getLoggerClass()):
                 # The YAML configs use relative filenames (e.g., "juniper_cascor.log") which resolve against os.getcwd().
                 # Replace with absolute path derived from project constants to ensure logs always go to <project>/logs/.
                 handlers = self.logger_configs.get("handlers", {})
-                for handler_cfg in handlers.values():
+                file_handler_names = set()
+                for handler_name, handler_cfg in handlers.items():
                     if isinstance(handler_cfg, dict) and handler_cfg.get("class") in ("logging.FileHandler", "logging.handlers.RotatingFileHandler"):
+                        file_handler_names.add(handler_name)
                         abs_log_file = os.path.join(self.log_file_path, self.log_file_name)
-                        os.makedirs(self.log_file_path, exist_ok=True)
+                        # A directory that cannot be created surfaces below, as the file handler failing (LR-42).
+                        with contextlib.suppress(OSError):
+                            os.makedirs(self.log_file_path, exist_ok=True)
                         Logger.debug(f"Logger: __init__: Overriding handler filename to absolute path: {abs_log_file}")
                         handler_cfg["filename"] = abs_log_file
+                # Fix C4 (training-runtime defects plan 2026-07-11, §5 T5): logging.config.dictConfig defaults
+                # disable_existing_loggers to True when the key is absent from the config dict, which disabled every
+                # logger created before the engine's first logging init — uvicorn.access / uvicorn.error / uvicorn and
+                # juniper_cascor.api — the moment start_training constructed the first network inside the uvicorn
+                # process (access log permanently silent, incident 2026-07-10 18:19:56). Default it to False here so
+                # every loaded YAML is safe by default; a config may still opt in explicitly.
+                self.logger_configs.setdefault("disable_existing_loggers", False)
+                # Fix C4 (root-clobber guard): when a host application already owns the root logger (uvicorn plus
+                # api.observability.configure_logging attach root handlers at API-server startup), applying the YAML's
+                # `root:` section would strip those handlers and impose the YAML root level on the whole process. The
+                # engine's own logging is fully carried by the named `juniper` logger (dedicated handlers,
+                # propagate: False), so scope the engine config to its named loggers and leave the host's root alone.
+                # Standalone runs (main.py / spiral_problem) reach this first init with a bare root logger — the
+                # Logger classmethod path is print-based and attaches no root handlers — and still get the YAML root.
+                if logging.getLogger().handlers:
+                    Logger.debug("Logger: __init__: Root logger already has handlers (host application owns root) — skipping the YAML root section")
+                    self.logger_configs.pop("root", None)
                 Logger.debug(f"Logger: __init__: Applying dictConfig with loaded configuration: {self.logger_configs}")
-                self.config.dictConfig(self.logger_configs)  # Load the config Dict into Logging Object
+                try:
+                    self.config.dictConfig(self.logger_configs)  # Load the config Dict into Logging Object
+                except ValueError as exc:
+                    self._dict_config_without_file_handlers(exc, file_handler_names)
                 # Logger.info(f"Logger: __init__: Successfully applied dictConfig: {self.config}")
                 Logger.debug(f"Logger: __init__: Successfully applied dictConfig: {self.config}")
                 Logger.set_configured()
@@ -787,6 +982,10 @@ class Logger(logging.getLoggerClass()):
             # self.debug("Logger: __init_custom_log_levels: Add the custom log level attributes for current custom name and number")
             Logger.debug("Logger: __init_custom_log_levels: Add the custom log level attributes for current custom name and number")
             addLevelName(custom_log_level_number, custom_log_level_name)
+            # cascor#573: the level set just changed, so the memoised name->number map may hold a
+            # negative entry for this very name. Drop it, or every record at this custom level is
+            # silently discarded.
+            Logger._invalidate_level_cache()
 
             # Assign the custom log level method to the logger class
             # self.debug(f"Logger: __init_custom_log_levels: Assigning custom log level method: {custom_log_level_method} for custom log level name: {custom_log_level_name}")
@@ -935,7 +1134,23 @@ class Logger(logging.getLoggerClass()):
         Returns:
             bool: True if the logger is enabled for the specified log level, False otherwise.
         """
-        configured_level = cls.getLevelNumber(cls.get_level())
+        # PERF (cascor#573, P1.4 review): resolve through the SAME memo the emit filter uses.
+        #
+        # cascor#598 memoised ``_filter_by_level`` via ``_resolve_level_number`` and left this
+        # guard on the unmemoised path, so the guard became more expensive than the filter it
+        # exists to skip -- and than the f-string interpolation it exists to prevent. Measured
+        # 2026-09-21 against the real Logger at a disabled level: ``isEnabledFor`` ~1,000-1,300 ns
+        # per call, versus ~1,017 ns for the tensor f-string at candidate_unit.py:742 and ~10-60 ns
+        # for a hoisted boolean. ``get_level()`` returns a level NAME, so each call re-ran
+        # ``_is_valid_level_name`` + ``_get_level_number`` -- five Python frames, three ``.upper()``
+        # allocations and two linear scans of an 8-entry dict -- to re-derive a constant.
+        #
+        # Semantics are unchanged. ``_resolve_level_number(x)`` is
+        # ``getLevelNumber(x) if is_valid_level(x) else None``, and ``getLevelNumber`` already
+        # returns None for every invalid level -- the equivalence ``is_valid_level``'s own P1.1(c)
+        # comment records at :376-379. The None -> NOTSET fallback below is therefore reached in
+        # exactly the same cases as before.
+        configured_level = cls._resolve_level_number(cls.get_level())
         if configured_level is None:
             configured_level = logging.NOTSET
         return level >= configured_level

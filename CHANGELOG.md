@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `configure_logging` raised from its `RotatingFileHandler`. A missing directory is still created on demand. This is
   the behaviour `juniper-cascor-model`'s logger copy already had (silently), moved into `src/` so the next
   re-extract can be a pure copy.
+- **An installed copy of the engine no longer writes its log inside the environment** (cascor#814, LR-40). When
+  `cascor_constants` is imported from site-packages or from inside `sys.prefix` (a pip install, or the
+  `juniper-cascor-model` wheel the worker imports), the default log directory is
+  `$XDG_STATE_HOME/juniper/juniper-cascor/logs` (`~/.local/state/...` when unset), was `<env>/lib/python3.x/logs`.
+  A checkout and the image, which runs from `/app/src`, keep `<repo>/logs`; `JUNIPER_CASCOR_LOG_DIR` still
+  overrides all of them. `juniper-cascor-model`'s logger is re-extracted from `src/` as a pure copy and its drift
+  allowlist retired, so `src/`'s level fixes (cascor#644, #563) reach the package.
 
 ## [0.15.2] - 2026-12-24
 
