@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- **`tests/test_drift.py` compares the logger too.** `_INTENTIONAL_DIVERGENCE` and
+  `test_intentional_divergences_actually_differ` are retired: no file is allowlisted any more.
+- **`tests/test_logger_level_814.py`** pins the #814 cases in a fresh process, with `JUNIPER_CASCOR_LOG_LEVEL=INFO`
+  set before import: `set_level("ERROR")` and the three class attributes at `WARNING` stop `info()`, a unit built
+  at `WARNING` prints no INFO, the same `(random_seed, candidate_index)` gives the same weights, and the default log
+  directory is outside the environment. CI's build job runs it against the built wheel as well as the editable
+  install.
+
 - **Lifted the package to the ratified coverage bars** (overall 72% → 99%). Added
   real-instantiation coverage for the `Logger`/`LogConfig` bootstrap paths (custom-level
   registration, YAML `dictConfig` success + best-effort fallback, the already-configured
@@ -30,6 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug-helper paths are measured. No source files changed; existing tests untouched.
 
 ### Fixed
+
+- **The level a host sets now decides what the logger prints** (juniper-cascor#814). `Logger.set_level(...)`, a
+  `CandidateUnit` built with `CandidateUnit__log_level_name`, and assigning a level to `Logger._log_level` now stop
+  records below it; in 0.1.0 only `JUNIPER_CASCOR_LOG_LEVEL` set before import did, so a unit built at `WARNING`
+  printed four INFO lines per epoch (24 in 5 epochs). The logger is re-extracted from `juniper-cascor/src` as a pure
+  copy, which also brings `src/`'s caller resolution from `f_back` (about 55 µs per emitted line at any stack depth,
+  was 2 to 10 ms and growing with depth), and `is_valid_level` now rejects unknown levels. `_level_logger_config`,
+  `_level_logger_name` and `_log_level` remain readable and assignable class attributes.
+- **An installed copy no longer writes its log inside the environment.** The default directory was resolved from the
+  install location (`<env>/lib/python3.x/logs/`); it is now `$XDG_STATE_HOME/juniper/juniper-cascor/logs/`
+  (`~/.local/state/...` when unset). `JUNIPER_CASCOR_LOG_DIR` still overrides it. A source checkout keeps
+  `<repo>/logs/`.
+- **A log file that cannot be written says so.** File logging stays best-effort on any write failure, and now prints
+  one notice per process on stderr instead of dropping the file silently.
 
 - **`cascor_constants.constants_api` exports `_PROJECT_API_START_FRESH_REQUIRED_MARKER`, as
   `juniper-cascor/src` has since 2026-09-24.** juniper-cascor#687 added the marker

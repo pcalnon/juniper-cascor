@@ -47,16 +47,22 @@ assert "Tanh" in ActivationWithDerivative.ACTIVATION_MAP   # 33 activations, bot
 
 ## Deployment-agnostic logging
 
-The shared logger writes a log file under a source-relative `logs/` directory by default.
-In containers where that path is not writable, set **`JUNIPER_CASCOR_LOG_DIR`** to a
-writable directory — or leave it unset and file logging degrades to console-only rather
-than raising (a missing log file never fails a candidate-training task). Log level is
-controlled by `JUNIPER_CASCOR_LOG_LEVEL` (legacy `CASCOR_LOG_LEVEL` still honored).
+The shared logger prints each record to the console and appends it to a log file.
+
+- **Where the file goes.** An installed copy writes `$XDG_STATE_HOME/juniper/juniper-cascor/logs/juniper_cascor.log`
+  (`~/.local/state/juniper/juniper-cascor/logs/` when `XDG_STATE_HOME` is unset), never inside the environment or
+  site-packages. Set **`JUNIPER_CASCOR_LOG_DIR`** before import to choose the directory; a missing directory is
+  created on demand.
+- **When it cannot be written** (read-only filesystem, permission, full disk), records still reach the console, one
+  notice per process on stderr says so, and training continues.
+- **Level.** `JUNIPER_CASCOR_LOG_LEVEL` (legacy `CASCOR_LOG_LEVEL` still honored) sets the level at import;
+  `Logger.set_level(...)` and a `CandidateUnit`'s `CandidateUnit__log_level_name` change it at runtime. The level
+  is class-wide, so the most recently built unit's level applies to every unit in the process.
 
 ## Relationship to juniper-cascor
 
 This package is **extracted from** `juniper-cascor/src` and kept byte-identical to it by a
-drift-guard test (the candidate-critical modules), pending `juniper-cascor` itself adopting
+drift-guard test (every module it ships under `candidate_unit/`, `utils/`, `log_config/` and `cascor_constants/`, the logger included), pending `juniper-cascor` itself adopting
 the package (CW-05 plan Wave 2). Until then, cascor remains the upstream source of truth for
 the candidate-training code.
 

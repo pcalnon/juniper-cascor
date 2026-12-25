@@ -204,6 +204,20 @@ jobs:
       - name: Validate distribution metadata
         run: twine check dist/*
 
+      - name: Run the cascor#814 logger tests against the built wheel (LR-73)
+        # The test job imports an editable install, which is not what consumers get: 0.1.0 shipped
+        # a logger that ignored set_level because nothing tested the wheel (cascor#814). With
+        # JUNIPER_CASCOR_MODEL_TEST_WHEEL=1 each case imports the installed copy, from outside the
+        # checkout, and fails unless that copy is in site-packages. The file runs as a script, not
+        # under pytest: util/run_tests.py mirrors every pytest job as a local lane and installs
+        # nothing, so it could not reproduce a job whose subject is an installed wheel.
+        env:
+          JUNIPER_CASCOR_MODEL_TEST_WHEEL: "1"
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install dist/*.whl pytest
+          python tests/test_logger_level_814.py
+
   required-checks:
     # The context ruleset 15081045 requires (Overtoad ruling, 2026-11-16). It runs on every PR
     # (`if: always()`). It fails closed when change detection did not succeed, passes when the
