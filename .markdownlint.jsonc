@@ -1,9 +1,9 @@
 {
     "config": {
-        "MD013": 512,
+        "MD013": 1024,
         "code-block-style": "consistent",
         "default": {
-            "line-length": 512,
+            "line-length": 1024,
             "code-block-style": "consistent"
         }
     },
