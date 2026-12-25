@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-25
+
 ### Added
 
 - **First CI coverage gate (per-file coverage rollout C-5).** `ci-cascor-model.yml` now
