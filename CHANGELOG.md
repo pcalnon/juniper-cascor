@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-24
+
 ### Fixed
 
 - **A log directory cascor cannot write no longer stops training or the service** (cascor#814, juniper-ml's
