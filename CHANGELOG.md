@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A log directory cascor cannot write no longer stops training or the service** (cascor#814, juniper-ml's
+  logging requirements LR-42 / LR-71, the Overtoad's ruling C7 of 2026-12-24). On any file-write failure (read-only
+  filesystem, permission, full disk) the record still reaches the console, one notice per process on stderr says
+  `juniper-cascor: cannot write log file …; logging to the console only`, and the run continues. Before, only a
+  missing directory was handled: `Logger.info` raised `PermissionError`, building a network raised
+  `ValueError: Unable to configure handler 'handler_file'` from `Logger.__init__`'s `dictConfig`, and the service's
+  `configure_logging` raised from its `RotatingFileHandler`. A missing directory is still created on demand. This is
+  the behaviour `juniper-cascor-model`'s logger copy already had (silently), moved into `src/` so the next
+  re-extract can be a pure copy.
+
 ## [0.15.2] - 2026-12-24
 
 ### Fixed

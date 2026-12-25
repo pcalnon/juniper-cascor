@@ -109,14 +109,23 @@ def configure_logging(log_level: str, log_format: str, service_name: str = _SERV
     root.addHandler(console_handler)
 
     log_dir = _resolve_log_dir()
-    os.makedirs(log_dir, exist_ok=True)
     log_file = log_dir / "juniper_cascor.log"
-    file_handler = RotatingFileHandler(
-        str(log_file),
-        maxBytes=_LOGGER_LOG_FILE_MAX_BYTES,
-        backupCount=_LOGGER_LOG_FILE_BACKUP_COUNT,
-        encoding="utf-8",
-    )
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            str(log_file),
+            maxBytes=_LOGGER_LOG_FILE_MAX_BYTES,
+            backupCount=_LOGGER_LOG_FILE_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        # LR-42 / ruling C7 (cascor#814): a log directory the service cannot write (read-only
+        # filesystem, permission, full disk) must not stop it starting. Keep the console handler
+        # and say so once per process, sharing the engine logger's notice so the two sinks print one.
+        from log_config.logger.logger import Logger
+
+        Logger._report_file_sink_failure(log_file, exc)
+        return
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(logging.Formatter("[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"))
     root.addHandler(file_handler)

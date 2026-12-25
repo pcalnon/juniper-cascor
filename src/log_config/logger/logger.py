@@ -47,6 +47,7 @@
 #
 #
 #####################################################################################################################################################################################################
+import contextlib
 import datetime
 
 # import logging
@@ -138,6 +139,9 @@ class Logger(logging.getLoggerClass()):
     _logging_file_path = _LOGGER_LOG_FILE_PATH
     _logging_file_name = _LOGGER_LOG_FILE_NAME
     _logging_file = os.path.join(_logging_file_path, _logging_file_name)
+    # PID of the process that last said, on stderr, that it cannot write the log file
+    # (LR-42 / ruling C7). Keyed by PID rather than a bool so a forked child says so once too.
+    _file_sink_failure_pid = None
 
     _prefix_name = _LOGGER_PREFIX_NAME
     _content_name = _LOGGER_CONTENT_NAME
@@ -581,25 +585,53 @@ class Logger(logging.getLoggerClass()):
             print(f"+{_console_message(frame, tsp, level, message)}")
             _line = f"+{_file_message(frame, tsp, level, message)}\n"
             try:
-                with open(cls._logging_file, "a") as f:
-                    f.write(_line)
-            except FileNotFoundError:
-                # The log directory may legitimately not exist yet:
-                #   * a fresh checkout or `git worktree add` has no `logs/`, and
-                #     `_logging_file` is resolved from the checkout root at IMPORT
-                #     time (see the class attribute above), so the very first
-                #     classmethod log call crashed the process before anything
-                #     else could run;
-                #   * `JUNIPER_CASCOR_LOG_DIR` (Q-6) lets an operator point the log
-                #     somewhere new, which makes "directory does not exist" a
-                #     first-class case rather than an edge one.
-                # `Logger.__init__` does create the directory, but only inside its
-                # dictConfig branch -- and classmethod calls can precede any
-                # instance being constructed. Create on demand and retry once;
-                # this costs nothing on the (overwhelmingly common) happy path.
-                os.makedirs(os.path.dirname(cls._logging_file) or ".", exist_ok=True)
-                with open(cls._logging_file, "a") as f:
-                    f.write(_line)
+                try:
+                    with open(cls._logging_file, "a") as f:
+                        f.write(_line)
+                except FileNotFoundError:
+                    # The log directory may legitimately not exist yet:
+                    #   * a fresh checkout or `git worktree add` has no `logs/`, and
+                    #     `_logging_file` is resolved from the checkout root at IMPORT
+                    #     time (see the class attribute above), so the very first
+                    #     classmethod log call crashed the process before anything
+                    #     else could run;
+                    #   * `JUNIPER_CASCOR_LOG_DIR` (Q-6) lets an operator point the log
+                    #     somewhere new, which makes "directory does not exist" a
+                    #     first-class case rather than an edge one.
+                    # `Logger.__init__` does create the directory, but only inside its
+                    # dictConfig branch -- and classmethod calls can precede any
+                    # instance being constructed. Create on demand and retry once;
+                    # this costs nothing on the (overwhelmingly common) happy path.
+                    os.makedirs(os.path.dirname(cls._logging_file) or ".", exist_ok=True)
+                    with open(cls._logging_file, "a") as f:
+                        f.write(_line)
+            except OSError as exc:
+                # LR-42 / ruling C7 (cascor#814): the file is best-effort. A read-only filesystem,
+                # a permission error or a full disk must never raise into the caller -- training
+                # continues, in the service and the CLI alike. The record above already reached
+                # the console; say once per process that the file is not being written.
+                cls._report_file_sink_failure(cls._logging_file, exc)
+
+    @classmethod
+    def _report_file_sink_failure(cls, path, exc) -> None:
+        if cls._file_sink_failure_pid == os.getpid():
+            return
+        cls._file_sink_failure_pid = os.getpid()
+        print(f"juniper-cascor: cannot write log file {path} ({type(exc).__name__}: {exc}); logging to the console only", file=sys.stderr)
+
+    def _dict_config_without_file_handlers(self, exc, file_handler_names) -> None:
+        # LR-42 / ruling C7 (cascor#814): a file handler that cannot open its file (read-only filesystem,
+        # permission, full disk) must not stop a network from being built. Say so once on stderr, drop the
+        # file handlers and configure the rest. Any other configuration error still raises.
+        if not file_handler_names or not isinstance(exc.__cause__, OSError):
+            raise exc
+        Logger._report_file_sink_failure(os.path.join(self.log_file_path, self.log_file_name), exc.__cause__)
+        for handler_name in file_handler_names:
+            del self.logger_configs["handlers"][handler_name]
+        for section in [*self.logger_configs.get("loggers", {}).values(), self.logger_configs.get("root")]:
+            if isinstance(section, dict) and "handlers" in section:
+                section["handlers"] = [h for h in section["handlers"] if h not in file_handler_names]
+        self.config.dictConfig(self.logger_configs)
 
     ####################################################################################################################################
     # Define logging methods
@@ -803,10 +835,14 @@ class Logger(logging.getLoggerClass()):
                 # The YAML configs use relative filenames (e.g., "juniper_cascor.log") which resolve against os.getcwd().
                 # Replace with absolute path derived from project constants to ensure logs always go to <project>/logs/.
                 handlers = self.logger_configs.get("handlers", {})
-                for handler_cfg in handlers.values():
+                file_handler_names = set()
+                for handler_name, handler_cfg in handlers.items():
                     if isinstance(handler_cfg, dict) and handler_cfg.get("class") in ("logging.FileHandler", "logging.handlers.RotatingFileHandler"):
+                        file_handler_names.add(handler_name)
                         abs_log_file = os.path.join(self.log_file_path, self.log_file_name)
-                        os.makedirs(self.log_file_path, exist_ok=True)
+                        # A directory that cannot be created surfaces below, as the file handler failing (LR-42).
+                        with contextlib.suppress(OSError):
+                            os.makedirs(self.log_file_path, exist_ok=True)
                         Logger.debug(f"Logger: __init__: Overriding handler filename to absolute path: {abs_log_file}")
                         handler_cfg["filename"] = abs_log_file
                 # Fix C4 (training-runtime defects plan 2026-07-11, §5 T5): logging.config.dictConfig defaults
@@ -827,7 +863,10 @@ class Logger(logging.getLoggerClass()):
                     Logger.debug("Logger: __init__: Root logger already has handlers (host application owns root) — skipping the YAML root section")
                     self.logger_configs.pop("root", None)
                 Logger.debug(f"Logger: __init__: Applying dictConfig with loaded configuration: {self.logger_configs}")
-                self.config.dictConfig(self.logger_configs)  # Load the config Dict into Logging Object
+                try:
+                    self.config.dictConfig(self.logger_configs)  # Load the config Dict into Logging Object
+                except ValueError as exc:
+                    self._dict_config_without_file_handlers(exc, file_handler_names)
                 # Logger.info(f"Logger: __init__: Successfully applied dictConfig: {self.config}")
                 Logger.debug(f"Logger: __init__: Successfully applied dictConfig: {self.config}")
                 Logger.set_configured()
