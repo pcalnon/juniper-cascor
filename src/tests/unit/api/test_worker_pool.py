@@ -1,24 +1,23 @@
-"""``/ws/v1/workers`` under both values of ``JUNIPER_CASCOR_REMOTE_WORKERS_POOL`` (worker-pool migration, stages 3 and 4).
+"""``/ws/v1/workers``, served by juniper-service-core's worker pool through cascor's adapter (worker-pool migration, stages 3 to 5).
 
 Each case drives the real app (``create_app`` with its lifespan) through Starlette's ``TestClient``, as a
 juniper-cascor-worker would: register, take a ``task_assign`` and its tensor frames, send a ``task_result``
 and its frames. The cascade's side is the coordinator on ``app.state``, called as
 ``CascadeCorrelationNetwork._dispatch_to_remote_workers`` calls it.
 
-Where the two pools differ by ruling, the case says which row of the plan's §3 table and which ruling
-(juniper-ml's ``notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md``).
+Where cascor's deleted pool behaved differently by ruling, the case says which row of the plan's §3 table and
+which ruling (juniper-ml's ``notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md``).
 """
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from api.app import create_app
 from api.settings import Settings
 from api.workers.protocol import BinaryFrame
-
-POOLS = ("own", "shared")
 
 _ROUND_TENSORS = {
     "candidate_input": np.arange(6, dtype=np.float32).reshape(3, 2),
@@ -33,8 +32,8 @@ _SPEC = {
 _WEIGHTS = np.array([0.25, -0.5], dtype=np.float32)
 
 
-def _client(pool: str, **overrides) -> TestClient:
-    return TestClient(create_app(Settings(auto_start=False, remote_workers_pool=pool, **overrides)))
+def _client(**overrides) -> TestClient:
+    return TestClient(create_app(Settings(auto_start=False, **overrides)))
 
 
 def _connect(client: TestClient):
@@ -66,12 +65,11 @@ def _send_result(ws, task_id, *, weights=_WEIGHTS, manifest=None, frames=None, c
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("pool", POOLS)
-class TestBothPools:
-    """The contract a juniper-cascor-worker and the cascade rely on, the same under both pools."""
+class TestWorkerPool:
+    """The contract a juniper-cascor-worker and the cascade rely on."""
 
-    def test_a_round_trips_from_cascade_to_worker_and_back(self, pool):
-        with _client(pool) as client:
+    def test_a_round_trips_from_cascade_to_worker_and_back(self):
+        with _client() as client:
             coordinator = client.app.state.worker_coordinator
             [task_id] = coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
             with _connect(client) as ws:
@@ -88,9 +86,9 @@ class TestBothPools:
             assert (result.task_id, result.round_id, result.candidate_id, result.correlation, result.success) == (task_id, "round-1", 7, 0.75, True)
             np.testing.assert_array_equal(result.tensors["weights"], _WEIGHTS)
 
-    def test_a_rejected_result_is_retried_once_then_waits_for_the_sweep(self, pool):
+    def test_a_rejected_result_is_retried_once_then_waits_for_the_sweep(self):
         # A success without weights is rejected and requeued once per task per round (juniper-cascor#792's cap).
-        with _client(pool) as client:
+        with _client() as client:
             [task_id] = client.app.state.worker_coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
             with _connect(client) as ws:
                 _register(ws)
@@ -107,68 +105,56 @@ class TestBothPools:
                 ws.send_json({"type": "heartbeat"})
                 assert ws.receive_json()["type"] == "heartbeat"
 
-    def test_an_undecodable_frame_puts_the_task_back_at_once(self, pool):
-        # Row 1: cascor's own stream aborts the result (an error frame); the shared pool's parse rejects it.
-        with _client(pool) as client:
+    def test_an_undecodable_frame_puts_the_task_back_at_once(self):
+        # Row 1: the parse rejects it (cascor's deleted stream aborted the result with an error frame).
+        with _client() as client:
             [task_id] = client.app.state.worker_coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
             with _connect(client) as ws:
                 _register(ws)
                 _receive_assignment(ws)
                 _send_result(ws, task_id, frames=[b"not a frame"])
-                answer = ws.receive_json()
-                if pool == "own":
-                    assert answer["type"] == "error" and "Invalid binary frame for weights" in answer["error"]
-                else:
-                    assert answer == {"type": "result_ack", "task_id": task_id, "status": "rejected"}
+                assert ws.receive_json() == {"type": "result_ack", "task_id": task_id, "status": "rejected"}
                 again, _ = _receive_assignment(ws)
                 assert again["task_id"] == task_id
 
-    def test_text_where_a_tensor_frame_belongs(self, pool):
-        # Row 4, ruling Q4: cascor's own pool frees the worker and requeues the named task every time; the shared
-        # pool does it once per task per round, then leaves the task with the worker until the sweep.
-        with _client(pool) as client:
+    def test_text_where_a_tensor_frame_belongs(self):
+        # Row 4, ruling Q4: the pool frees the worker and requeues the named task once per task per round, then
+        # leaves the task with the worker until the sweep (cascor's deleted pool did it every time).
+        with _client() as client:
             [task_id] = client.app.state.worker_coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
             with _connect(client) as ws:
                 _register(ws)
                 _receive_assignment(ws)
-                expected_error = "Expected binary frame for tensor: weights" if pool == "own" else "Expected binary frame for: weights"
                 for attempt in (1, 2):
                     _send_result(ws, task_id, frames=[])
                     ws.send_json({"type": "heartbeat"})
-                    assert ws.receive_json()["error"] == expected_error
-                    if pool == "own" or attempt == 1:
+                    assert ws.receive_json()["error"] == "Expected binary frame for: weights"
+                    if attempt == 1:
                         again, _ = _receive_assignment(ws)
                         assert again["task_id"] == task_id
                 # The heartbeat that took the text frame's place is not answered; this one is, and nothing follows it.
                 ws.send_json({"type": "heartbeat"})
                 assert ws.receive_json()["type"] == "heartbeat"
-                if pool == "shared":
-                    ws.send_json({"type": "heartbeat"})
-                    assert ws.receive_json()["type"] == "heartbeat"
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json()["type"] == "heartbeat"
 
-    def test_a_manifest_that_is_not_an_object(self, pool):
-        # Row 13, ruling Q6: cascor's own pool refuses it and leaves the task with the worker until the sweep;
-        # the shared pool rejects it and requeues the task once at once.
-        with _client(pool) as client:
+    def test_a_manifest_that_is_not_an_object(self):
+        # Row 13, ruling Q6: the pool rejects it and requeues the task once at once (cascor's deleted pool refused it
+        # and left the task with the worker until the sweep).
+        with _client() as client:
             [task_id] = client.app.state.worker_coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
             with _connect(client) as ws:
                 _register(ws)
                 _receive_assignment(ws)
                 _send_result(ws, task_id, manifest=["weights"], frames=[])
-                answer = ws.receive_json()
-                if pool == "own":
-                    assert answer["type"] == "error" and "tensor_manifest must be a JSON object" in answer["error"]
-                    ws.send_json({"type": "heartbeat"})
-                    assert ws.receive_json()["type"] == "heartbeat"
-                else:
-                    assert answer["status"] == "rejected"
-                    again, _ = _receive_assignment(ws)
-                    assert again["task_id"] == task_id
+                assert ws.receive_json()["status"] == "rejected"
+                again, _ = _receive_assignment(ws)
+                assert again["task_id"] == task_id
 
-    def test_attachments_over_the_total_budget(self, pool):
-        # Row 12, ruling Q5: the shared pool refuses a result whose frames sum past the budget; cascor's own pool
-        # has no total budget.
-        with _client(pool, remote_workers_max_total_binary_size=16) as client:
+    def test_attachments_over_the_total_budget(self):
+        # Row 12, ruling Q5: the pool refuses a result whose frames sum past the budget (cascor's deleted pool had no
+        # total budget).
+        with _client(remote_workers_max_total_binary_size=16) as client:
             coordinator = client.app.state.worker_coordinator
             [task_id] = coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
             with _connect(client) as ws:
@@ -176,15 +162,12 @@ class TestBothPools:
                 _receive_assignment(ws)
                 _send_result(ws, task_id)
                 answer = ws.receive_json()
-                if pool == "own":
-                    assert answer["status"] == "accepted"
-                else:
-                    assert answer == {"type": "error", "error": "Binary attachments exceed total size limit", "timestamp": answer["timestamp"]}
-                    again, _ = _receive_assignment(ws)
-                    assert again["task_id"] == task_id
+                assert answer == {"type": "error", "error": "Binary attachments exceed total size limit", "timestamp": answer["timestamp"]}
+                again, _ = _receive_assignment(ws)
+                assert again["task_id"] == task_id
 
-    def test_the_admission_cap_refuses_a_worker_past_it(self, pool):
-        with _client(pool, ws_max_connections_global=1) as client:
+    def test_the_admission_cap_refuses_a_worker_past_it(self):
+        with _client(ws_max_connections_global=1) as client:
             with _connect(client) as first:
                 _register(first)
                 with pytest.raises(WebSocketDisconnect) as refused:
@@ -195,9 +178,9 @@ class TestBothPools:
             with _connect(client) as third:
                 _register(third)
 
-    def test_anomaly_detection_checks_an_accepted_result(self, pool):
-        # The detector takes the correlation (cascor's keyword) or the score (service-core's, row 16).
-        with _client(pool, worker_anomaly_detection_enabled=True) as client:
+    def test_anomaly_detection_checks_an_accepted_result(self):
+        # service-core's detector takes the correlation as its score (row 16).
+        with _client(worker_anomaly_detection_enabled=True) as client:
             coordinator = client.app.state.worker_coordinator
             detector = client.app.state.anomaly_detector
             [task_id] = coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
@@ -210,8 +193,8 @@ class TestBothPools:
             # The worker's history goes when it leaves (row 20).
             assert worker_id not in detector._worker_history
 
-    def test_the_worker_list_shows_a_connected_worker(self, pool):
-        with _client(pool) as client:
+    def test_the_worker_list_shows_a_connected_worker(self):
+        with _client() as client:
             with _connect(client) as ws:
                 worker_id = _register(ws)
                 workers = client.get("/v1/workers").json()["data"]["workers"]
@@ -220,29 +203,29 @@ class TestBothPools:
 
 
 @pytest.mark.unit
-def test_both_pools_send_a_worker_the_same_assignment():
-    """The wire does not change (ruling Q8): the same task gives the same envelope and frame bytes in both pools."""
-    sent = {}
-    for pool in POOLS:
-        with _client(pool) as client:
-            client.app.state.worker_coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
-            with _connect(client) as ws:
-                _register(ws)
-                msg = ws.receive_json()
-                frames = [ws.receive_bytes() for _ in msg["tensor_manifest"]]
-        msg.pop("task_id")
-        sent[pool] = (msg, frames)
-    assert sent["own"] == sent["shared"]
+def test_a_worker_gets_the_assignment_wire_it_speaks():
+    """The wire did not change (ruling Q8): the envelope cascor's deleted pool sent, and one frame per round tensor in
+    the manifest's order, each ``BinaryFrame.encode`` of the tensor."""
+    with _client() as client:
+        [task_id] = client.app.state.worker_coordinator.submit_tasks("round-1", [_SPEC], _ROUND_TENSORS)
+        with _connect(client) as ws:
+            _register(ws)
+            msg = ws.receive_json()
+            frames = [ws.receive_bytes() for _ in msg["tensor_manifest"]]
+    manifest = {name: {"shape": list(arr.shape), "dtype": "float32"} for name, arr in _ROUND_TENSORS.items()}
+    assert msg == {"type": "task_assign", "task_id": task_id, "round_id": "round-1", "candidate_index": 7, "candidate_data": _SPEC["candidate_data"], "training_params": _SPEC["training_params"], "tensor_manifest": manifest}
+    assert frames == [BinaryFrame.encode(arr) for arr in _ROUND_TENSORS.values()]
 
 
 @pytest.mark.unit
-def test_an_app_built_without_the_switch_serves_the_shared_pool(monkeypatch):
-    """Stage 4 of the plan: ``shared`` is the default, and ``own`` is reached only by asking for it (the rollback)."""
+def test_the_retired_own_pool_is_refused(monkeypatch):
+    """Stage 5 deleted cascor's own pool: the default serves the shared pool, and a leftover
+    ``JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own`` fails at startup instead of being ignored as a rollback."""
     from api.workers.shared_pool import SharedPoolCoordinator
 
     monkeypatch.delenv("JUNIPER_CASCOR_REMOTE_WORKERS_POOL", raising=False)
     with TestClient(create_app(Settings(auto_start=False))) as client:
         assert isinstance(client.app.state.worker_coordinator, SharedPoolCoordinator)
     monkeypatch.setenv("JUNIPER_CASCOR_REMOTE_WORKERS_POOL", "own")
-    with TestClient(create_app(Settings(auto_start=False))) as client:
-        assert not isinstance(client.app.state.worker_coordinator, SharedPoolCoordinator)
+    with pytest.raises(ValidationError, match="remote_workers_pool"):
+        Settings(auto_start=False)

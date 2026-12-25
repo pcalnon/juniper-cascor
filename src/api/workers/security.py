@@ -4,19 +4,18 @@ Phase 4 components:
 - mTLS enforcement for worker WebSocket connections
 - JWT token lifecycle with rotation support
 - Connection rate limiting per IP/worker
-- Anomaly detection for suspicious training results
+
+Anomaly detection is juniper-service-core's ``AnomalyDetector`` (wired in ``api.app``).
 """
 
-import hashlib
 import logging
 import ssl
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
-from typing import Any
 
-from cascor_constants.constants_api import _PROJECT_API_ANOMALY_DUPLICATE_CORR_WINDOW, _PROJECT_API_ANOMALY_STALE_CORR_THRESHOLD, _PROJECT_API_RATE_LIMITER_CLEANUP_INTERVAL, _PROJECT_API_TLS_MIN_VERSION_DEFAULT
+from cascor_constants.constants_api import _PROJECT_API_RATE_LIMITER_CLEANUP_INTERVAL, _PROJECT_API_TLS_MIN_VERSION_DEFAULT
 
 logger = logging.getLogger("juniper_cascor.api.workers.security")
 
@@ -182,129 +181,3 @@ class _TokenBucket:
             self.tokens -= 1.0
             return True
         return False
-
-
-# ---------------------------------------------------------------------------
-# Anomaly Detection
-# ---------------------------------------------------------------------------
-
-
-class AnomalyDetector:
-    """Detects suspicious patterns in training results from remote workers.
-
-    Monitors:
-    - Correlation values that are consistently too perfect (>0.999)
-    - Correlation values that never improve (always near 0.0)
-    - Results that arrive suspiciously fast
-    - Results with identical correlations across different candidates
-    """
-
-    def __init__(
-        self,
-        min_training_time: float = 0.1,
-        perfect_corr_threshold: float = 0.999,
-        stale_corr_threshold: float = _PROJECT_API_ANOMALY_STALE_CORR_THRESHOLD,
-        duplicate_corr_window: int = _PROJECT_API_ANOMALY_DUPLICATE_CORR_WINDOW,
-    ) -> None:
-        self._min_training_time = min_training_time
-        self._perfect_threshold = perfect_corr_threshold
-        self._stale_threshold = stale_corr_threshold
-        self._duplicate_window = duplicate_corr_window
-        self._worker_history: dict[str, list[_ResultRecord]] = {}
-        self._lock = Lock()
-
-    def check_result(
-        self,
-        worker_id: str,
-        correlation: float,
-        training_duration: float,
-        task_id: str,
-    ) -> list[str]:
-        """Check a training result for anomalies.
-
-        Args:
-            worker_id: ID of the worker that produced the result.
-            correlation: The correlation value from training.
-            training_duration: How long the worker took (seconds).
-            task_id: The task identifier.
-
-        Returns:
-            List of anomaly descriptions (empty if clean).
-        """
-        anomalies = []
-
-        # Check suspiciously fast training
-        if training_duration < self._min_training_time:
-            anomalies.append(f"suspiciously_fast: {training_duration:.3f}s (min={self._min_training_time}s)")
-
-        # Check perfect correlation
-        if correlation > self._perfect_threshold:
-            anomalies.append(f"perfect_correlation: {correlation:.6f}")
-
-        # Check stale (zero) correlation
-        if abs(correlation) < self._stale_threshold:
-            anomalies.append(f"stale_correlation: {correlation:.6f}")
-
-        with self._lock:
-            history = self._worker_history.setdefault(worker_id, [])
-            history.append(
-                _ResultRecord(
-                    task_id=task_id,
-                    correlation=correlation,
-                    duration=training_duration,
-                    timestamp=time.time(),
-                )
-            )
-
-            # Trim history
-            if len(history) > self._duplicate_window:
-                history[:] = history[-self._duplicate_window :]
-
-            # Check for duplicate correlations (possible replay attack)
-            if len(history) >= 3:
-                recent_corrs = [r.correlation for r in history[-self._duplicate_window :]]
-                corr_hash = hashlib.sha256(str(sorted(recent_corrs)).encode()).hexdigest()[:8]
-                unique = len({f"{c:.6f}" for c in recent_corrs})
-                if unique == 1 and len(recent_corrs) >= 3:
-                    anomalies.append(f"duplicate_correlations: {unique}/{len(recent_corrs)} unique (hash={corr_hash})")
-
-        if anomalies:
-            logger.warning(
-                "ANOMALY: worker=%s task=%s anomalies=%s",
-                worker_id,
-                task_id,
-                anomalies,
-            )
-
-        return anomalies
-
-    def get_worker_stats(self, worker_id: str) -> dict[str, Any]:
-        """Get anomaly statistics for a worker."""
-        with self._lock:
-            history = self._worker_history.get(worker_id, [])
-            if not history:
-                return {"total_results": 0}
-            correlations = [r.correlation for r in history]
-            durations = [r.duration for r in history]
-            return {
-                "total_results": len(history),
-                "avg_correlation": sum(correlations) / len(correlations),
-                "avg_duration": sum(durations) / len(durations),
-                "min_duration": min(durations),
-                "max_correlation": max(correlations),
-            }
-
-    def clear_worker(self, worker_id: str) -> None:
-        """Clear history for a deregistered worker."""
-        with self._lock:
-            self._worker_history.pop(worker_id, None)
-
-
-@dataclass
-class _ResultRecord:
-    """A single training result record for anomaly tracking."""
-
-    task_id: str
-    correlation: float
-    duration: float
-    timestamp: float

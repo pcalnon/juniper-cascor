@@ -317,7 +317,6 @@ api/websocket/
 ├── manager.py           # WebSocketManager, ws_authenticate, admission
 ├── training_stream.py   # /ws/training metrics + resume + heartbeat
 ├── control_stream.py    # /ws/control commands + heartbeat
-├── worker_stream.py     # /ws/v1/workers machine protocol
 └── messages.py          # JSON frame builders
 ```
 

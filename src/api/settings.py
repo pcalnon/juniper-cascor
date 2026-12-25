@@ -588,13 +588,12 @@ class Settings(BaseSettings):
     # Remote WebSocket worker configuration
     remote_workers_heartbeat_timeout: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_HEARTBEAT_TIMEOUT_DEFAULT
     remote_workers_task_reassignment_timeout: float = _JUNIPER_CASCOR_API_REMOTE_WORKERS_TASK_REASSIGNMENT_TIMEOUT_DEFAULT
-    # Which pool serves /ws/v1/workers (stages 3 and 4 of juniper-ml's
-    # JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md): "shared", the default since
-    # stage 4, is juniper-service-core's through api.workers.shared_pool; "own" is cascor's api.workers pool
-    # and the rollback until stage 5 deletes it.
-    remote_workers_pool: Literal["own", "shared"] = _JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT
-    # The most bytes one result's tensor frames may add up to (ruling Q5). Read by the shared pool only;
-    # cascor's own pool bounds each frame and their count, not their sum.
+    # Which pool serves /ws/v1/workers: only "shared", juniper-service-core's through api.workers.shared_pool.
+    # Stage 5 of juniper-ml's JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md deleted
+    # cascor's own pool, "own". The field stays so that a leftover JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own fails
+    # validation at startup instead of being dropped by extra="ignore" as a rollback that no longer happens.
+    remote_workers_pool: Literal["shared"] = _JUNIPER_CASCOR_API_REMOTE_WORKERS_POOL_DEFAULT
+    # The most bytes one result's tensor frames may add up to (ruling Q5).
     remote_workers_max_total_binary_size: int = Field(default=_JUNIPER_CASCOR_API_REMOTE_WORKERS_MAX_TOTAL_BINARY_SIZE_DEFAULT, gt=0)
 
     # Worker Security (Phase 4) — all disabled by default for zero behavior change

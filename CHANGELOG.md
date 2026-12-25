@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **cascor's own worker pool is deleted; `/ws/v1/workers` is served only by juniper-service-core's** (stage 5 of
+  juniper-ml's `notes/JUNIPER_2026-12-19_JUNIPER-ECOSYSTEM_CASCOR-WORKER-POOL-MIGRATION-PLAN.md`; the Overtoad asked
+  for it on 2026-12-25). `src/api/workers/coordinator.py`, `src/api/workers/registry.py` and
+  `src/api/websocket/worker_stream.py` are gone, and with them the `own` pool that 0.15.x kept as a configuration
+  rollback, which also still logged every worker disconnect as an ERROR. Rolling back now takes a release.
+  - **`JUNIPER_CASCOR_REMOTE_WORKERS_POOL=own` now fails startup** with a settings validation error. The field accepts
+    only `shared`; it stays so that a leftover `own` is not dropped silently by `extra="ignore"` as a rollback that no
+    longer happens.
+  - The wire and the cascade's calls do not change: 0.15.0 to 0.15.2 already served the shared pool by default, and
+    every juniper-cascor-worker that works against them works against this release.
+  - `TaskResult` moves to `api.workers.shared_pool`. cascor's own `AnomalyDetector` (`api.workers.security`) goes:
+    only the `own` pool built it, and the shared pool uses juniper-service-core's.
+  - Tests: the five suites that pinned the deleted pool's internals (`test_worker_coordinator.py`,
+    `test_worker_registry.py`, `test_worker_stream.py`, `test_coordinator_health_monitor_race.py`,
+    `test_worker_refused_result_release.py`) are deleted; juniper-service-core's own suite pins its pool.
+    `test_worker_pool_switch.py` becomes `test_worker_pool.py` with only the shared assertions, a literal check of the
+    `task_assign` envelope and frames, and a check that `own` is refused. `test_worker_security_integration.py` drives
+    the rate limiter, audit logger and worker metrics through the shared stream with `create_app`. The metrics suites
+    use juniper-service-core's registry and coordinator.
+
 ### Fixed
 
 - **A log directory cascor cannot write no longer stops training or the service** (cascor#814, juniper-ml's

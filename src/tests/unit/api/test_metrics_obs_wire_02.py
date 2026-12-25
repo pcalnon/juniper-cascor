@@ -476,7 +476,7 @@ class TestWorkerRegistrySnapshotForMetrics:
     with concurrent ``record_heartbeat`` calls."""
 
     def test_snapshot_returns_immutable_durations_window(self):
-        from api.workers.registry import WorkerRegistry
+        from juniper_service_core.workers import WorkerRegistry
 
         reg = WorkerRegistry()
         reg.register("w1", capabilities={})
@@ -502,7 +502,7 @@ class TestWorkerRegistrySnapshotForMetrics:
         whole walk; a zero count would mean the lock-snapshot fix was
         accidentally undone.
         """
-        from api.workers.registry import WorkerRegistry
+        from juniper_service_core.workers import WorkerRegistry
 
         reg = WorkerRegistry()
         reg.register("w1", capabilities={})
@@ -533,7 +533,7 @@ class TestWorkerRegistrySnapshotForMetrics:
         """Run concurrent heartbeat writers + snapshotters; require no exceptions
         and require every snapshot's window to be a self-consistent tuple
         (length matches some prior write, no torn reads)."""
-        from api.workers.registry import WorkerRegistry
+        from juniper_service_core.workers import WorkerRegistry
 
         reg = WorkerRegistry()
         reg.register("w1", capabilities={})

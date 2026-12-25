@@ -62,10 +62,8 @@ import time
 from typing import TYPE_CHECKING, Callable, Iterable
 
 if TYPE_CHECKING:
+    from juniper_service_core.workers import WorkerCoordinator, WorkerRegistry
     from prometheus_client.core import Metric
-
-    from api.workers.coordinator import WorkerCoordinator
-    from api.workers.registry import WorkerRegistry
 
 logger = logging.getLogger("juniper_cascor.api.workers.metrics")
 
