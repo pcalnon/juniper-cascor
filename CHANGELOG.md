@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-26
+
 ### Fixed
 
 - **A `LogConfig` logger's `.verbose()`, `.trace()` and `.fatal()` reach its handlers** (cascor#679; juniper-ml logging
