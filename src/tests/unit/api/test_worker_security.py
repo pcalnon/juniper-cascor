@@ -110,6 +110,19 @@ class TestConnectionRateLimiter:
         assert limiter.allow("10.0.0.1") is False
         assert limiter.allow("10.0.0.2") is False
 
+    @pytest.mark.parametrize("burst", [1, 3])
+    def test_new_source_gets_exactly_burst_admissions(self, burst, monkeypatch):
+        """A new source is admitted ``burst`` times, then refused (cascor#827).
+
+        The clock is frozen in the past, so nothing refills and a bucket stamped by its dataclass
+        default (the real clock, later than ``now``) starts short: at burst 1 the first attempt
+        was refused.
+        """
+        frozen = time.time() - 10.0
+        monkeypatch.setattr("api.workers.security.time.time", lambda: frozen)
+        limiter = ConnectionRateLimiter(max_connections_per_minute=60, burst_size=burst)
+        assert [limiter.allow("10.0.0.1") for _ in range(burst + 1)] == [True] * burst + [False]
+
     def test_refills_over_time(self):
         limiter = ConnectionRateLimiter(max_connections_per_minute=6000, burst_size=2)
         assert limiter.allow("10.0.0.1") is True

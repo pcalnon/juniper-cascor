@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The worker connection rate limiter admits a new source `burst` times, not one fewer** (cascor#827).
+  `ConnectionRateLimiter.allow` read `now` before it built a new source's bucket, whose dataclass default stamped it
+  with a later clock reading, so the first `consume(now)` saw a negative elapsed time and slightly fewer than `burst`
+  tokens. At `JUNIPER_CASCOR_WORKER_RATE_LIMIT_BURST_SIZE=1` the first connection from every new source was refused
+  (an immediate retry was admitted). The bucket is now stamped with the same `now`. The limiter is off by default.
+
 ## [0.16.0] - 2026-12-25
 
 ### Removed
