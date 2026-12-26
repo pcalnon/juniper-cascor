@@ -756,121 +756,15 @@ def skip_training_snapshots(request, monkeypatch):
     )
 
 
-# Cached logger for test performance - avoids two major costs:
-# 1. inspect.getouterframes() during Logger/LogConfig initialization (~55ms per network)
-# 2. f-string evaluation in filtered log calls (e.g., self.logger.debug(f"...{tensor}...")
-#    evaluates tensor.__repr__() even when log level filters the message)
-_cached_log_config = None
-_cached_logger = None
-
-
-class _NoOpLogger:
-    """Ultra-lightweight logger replacement for tests.
-
-    Eliminates two performance drains:
-    - Logger initialization (inspect.getouterframes): ~55ms per instance
-    - f-string argument evaluation in filtered log calls: ~0.9s per fit() call
-      from 1000+ tensor.__repr__() evaluations in debug/trace/verbose messages
-
-    WARNING and above still log to stderr for test debugging.
-    """
-
-    level = 30  # WARNING
-
-    @staticmethod
-    def _fmt(msg, args):
-        """Interpolate %-args the way the real Logger does at ``logger.py`` (``message % args``).
-
-        P6.4 (cascor#573) converts hot-path call sites from f-strings to %-args. This stub used to
-        print ``msg`` alone and discard ``*a``, which was harmless while every call site was an
-        f-string and silently wrong the moment one was converted: the test log then showed the raw
-        template, e.g. ``Failed to send sentinel %s: %s``. That is a stub that stops tracking the
-        thing it stands in for -- it cannot fail a test, it just quietly degrades every WARNING and
-        above into an unreadable one.
-
-        Never raises: a bad template must not turn a logging call into a test failure, which is the
-        same contract the real logger keeps.
-        """
-        if not args:
-            return msg
-        try:
-            return msg % args
-        except (TypeError, ValueError):
-            return f"{msg} {args!r}"
-
-    def trace(self, *a, **kw):
-        pass
-
-    def verbose(self, *a, **kw):
-        pass
-
-    def debug(self, *a, **kw):
-        pass
-
-    def info(self, *a, **kw):
-        pass
-
-    def warning(self, msg, *a, **kw):
-        print(f"[WARNING] {self._fmt(msg, a)}")
-
-    def error(self, msg, *a, **kw):
-        print(f"[ERROR] {self._fmt(msg, a)}")
-
-    def critical(self, msg, *a, **kw):
-        print(f"[CRITICAL] {self._fmt(msg, a)}")
-
-    def fatal(self, msg, *a, **kw):
-        print(f"[FATAL] {msg}")
-
-    def isEnabledFor(self, level):
-        return level >= 30
-
-
-_noop_logger = _NoOpLogger()
-
-
-def _fast_init_logging_system(self):
-    """Lightweight replacement for _init_logging_system in tests.
-
-    Uses a no-op logger that avoids:
-    - LogConfig/Logger creation with inspect.getouterframes() (~55ms per call)
-    - f-string evaluation overhead from debug/trace log messages containing tensors
-    """
-    global _cached_log_config
-    import logging
-
-    from log_config.log_config import LogConfig
-
-    self.log_file_name = self.config.log_file_name or "cascade_correlation"
-    self.log_file_path = self.config.log_file_path or str(os.path.join(os.getcwd(), "logs"))
-    self.log_level_name = self.config.log_level_name or "WARNING"
-
-    if _cached_log_config is None:
-        _cached_log_config = LogConfig(
-            _LogConfig__log_config=logging.config,
-            _LogConfig__log_file_name=self.log_file_name,
-            _LogConfig__log_file_path=self.log_file_path,
-            _LogConfig__log_level_name=self.log_level_name,
-        )
-
-    self.log_config = _cached_log_config
-    self.logger = _noop_logger
-
-
-_REAL_INIT_LOGGING_SYSTEM = None  # the genuine method, captured by _cache_logging_system before it patches the class
-
-
 @pytest.fixture
 def real_init_logging_system():
-    """Hand tests the genuine (un-patched) CascadeCorrelationNetwork._init_logging_system.
+    """Hand tests the genuine CascadeCorrelationNetwork._init_logging_system.
 
-    The autouse session fixture _cache_logging_system replaces the method
-    suite-wide for speed, which previously left the real body unexercised by
-    any unit test (regressions in it were invisible). Tests that need the real
-    body request this fixture and invoke it explicitly on a constructed network.
+    No session fixture replaces it any more (juniper-ml logging requirement LR-80: tests exercise the
+    real emit path), so this returns the method itself. Tests that drive it explicitly on a constructed
+    network still request it by name.
     """
-    assert _REAL_INIT_LOGGING_SYSTEM is not None, "_cache_logging_system must capture the original method before tests run"
-    return _REAL_INIT_LOGGING_SYSTEM
+    return CascadeCorrelationNetwork._init_logging_system
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -886,73 +780,6 @@ def _warmup_torch():
     loss = torch.nn.functional.mse_loss(layer(torch.randn(4, 2)), torch.randn(4, 2))
     loss.backward()
     optim.step()
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _cache_logging_system():
-    """Cache the logging system to avoid expensive inspect.getouterframes() on every network creation.
-
-    Patches three performance-critical paths:
-    1. CascadeCorrelationNetwork._init_logging_system → skip Logger/LogConfig creation
-    2. CandidateUnit.__init__ → replace logger with no-op after init
-    3. Logger._log_at_level → no-op to eliminate inspect.getouterframes() calls
-       from Logger class-level methods (trace/debug/info/verbose/warning/error)
-       used by CandidateUnit.__init__, SpiralProblem.__init__, and others.
-       This is the dominant cost: ~4.3s per 20 CandidateUnit creations from
-       inspect.getmodule() scanning all loaded modules via hasattr().
-
-    Tests that specifically test Logger behavior (e.g., test_logger_coverage.py)
-    use @patch.object(Logger, "_log_at_level") which overrides this global patch
-    for the duration of those tests.
-    """
-    from log_config.logger.logger import Logger
-
-    global _REAL_INIT_LOGGING_SYSTEM
-    original_init = CascadeCorrelationNetwork._init_logging_system
-    _REAL_INIT_LOGGING_SYSTEM = original_init
-    CascadeCorrelationNetwork._init_logging_system = _fast_init_logging_system
-
-    # Patch CandidateUnit to use no-op logger (it normally sets self.logger = Logger,
-    # which still evaluates f-string arguments like tensor.__repr__() in verbose calls)
-    original_cu_init = CandidateUnit.__init__
-
-    def _patched_cu_init(self, *args, **kwargs):
-        original_cu_init(self, *args, **kwargs)
-        self.logger = _noop_logger
-
-    CandidateUnit.__init__ = _patched_cu_init
-
-    # Patch CandidateUnit.__setstate__ to replace the Logger class reference
-    # with _noop_logger after deserialization (e.g., pickle/unpickle in
-    # multiprocessing or snapshot restore). Without this, __setstate__ resets
-    # self.logger = Logger, bypassing the __init__ patch above.
-    original_cu_setstate = CandidateUnit.__setstate__
-
-    def _patched_cu_setstate(self, state):
-        original_cu_setstate(self, state)
-        self.logger = _noop_logger
-
-    CandidateUnit.__setstate__ = _patched_cu_setstate
-
-    # Patch Logger._log_at_level to eliminate inspect.getouterframes() overhead.
-    # Every Logger class method (trace, debug, info, verbose, warning, error, etc.)
-    # calls _log_at_level which, even for WARNING-filtered messages, incurs overhead.
-    # For messages that DO pass the filter (e.g., WARNING from _seed_random_generator),
-    # getouterframes() triggers inspect.getmodule() scanning ~800k hasattr() calls.
-    original_log_at_level = Logger._log_at_level
-
-    @classmethod
-    def _noop_log_at_level(cls, **kwargs):
-        pass
-
-    Logger._log_at_level = _noop_log_at_level
-
-    yield
-
-    CascadeCorrelationNetwork._init_logging_system = original_init
-    CandidateUnit.__init__ = original_cu_init
-    CandidateUnit.__setstate__ = original_cu_setstate
-    Logger._log_at_level = original_log_at_level
 
 
 # ===================================================================
