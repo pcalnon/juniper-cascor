@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The drift gate runs both ways** (juniper-ml logging requirement LR-70). `tests/test_drift.py` already failed when
+  a package module differed from `src/` or had no `src/` counterpart; it now also fails when a module in an extracted
+  directory exists in `src/` alone, which would otherwise ship nowhere (the way cascor#814's fixes did).
+
 ### Fixed
 
 - **A `LogConfig` logger's `.verbose()`, `.trace()` and `.fatal()` reach its handlers** (cascor#679; juniper-ml logging
