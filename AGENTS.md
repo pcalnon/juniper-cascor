@@ -616,6 +616,7 @@ Optional: register the same PAT under **Settings → Secrets → Dependabot** to
 ### CodeQL Analysis
 
 `.github/workflows/codeql.yml` runs GitHub CodeQL on Python (`queries: +security-and-quality`).
+`.github/codeql/codeql-config.yml` leaves the two `cascor_constants/` trees out of the analysis (false positives only; the file says why).
 Push `main`/`develop`, PR **`main` only**, weekly Monday 06:00 UTC (same cron as `security-scan.yml`).
 No `workflow_dispatch`. **Required, not a soak**: the `main` ruleset requires its `Analyze (python)` context, and the ruleset's `code_scanning` rule also blocks a merge on a CodeQL alert at `error` or a security alert at `high` or above. Findings go to **Security → Code scanning**; the workflow is standalone, so it is not in the Quality Gate `needs:`.
 Dependabot groups `github/codeql-action*` so `init` / `autobuild` / `analyze` and `ci.yml`'s Bandit `upload-sarif` bump together.
