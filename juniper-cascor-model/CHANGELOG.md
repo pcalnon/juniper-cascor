@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The drift gate runs both ways** (juniper-ml logging requirement LR-70). `tests/test_drift.py` already failed when
+  a package module differed from `src/` or had no `src/` counterpart; it now also fails when a module in an extracted
+  directory exists in `src/` alone, which would otherwise ship nowhere (the way cascor#814's fixes did).
+
+### Fixed
+
+- **A `LogConfig` logger's `.verbose()`, `.trace()` and `.fatal()` reach its handlers** (cascor#679; juniper-ml logging
+  requirement LR-16). `LogConfig` bound the custom `Logger` instance's level closures onto the `juniper` logger with
+  `__get__`, which made the logger the closure's `message`: every such call its level admitted printed
+  `--- Logging error ---` on stderr and lost the record, and even unbound the closure emitted through the custom
+  instance's handlers instead of the `juniper` logger's. Each method now emits through the `juniper` logger, at its own
+  level and handlers, naming the caller's line. The `juniper` logger's level and its handlers' thresholds still come
+  from `conf/logging_config.yaml`, not `JUNIPER_CASCOR_LOG_LEVEL`; making them one setting is logging plan PR 2.3
+  (LR-35).
+
 ## [0.1.1] - 2026-12-25
 
 ### Added

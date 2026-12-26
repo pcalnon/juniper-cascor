@@ -7,8 +7,9 @@ License:     MIT License
 
 WHY THIS FILE EXISTS
 P1.5 of cascor#573. The logger's own suites test the logger; nothing ran ``candidate_unit.py``'s
-guard sites, which is where the level system is actually consumed. Two separate stubs in
-``src/tests/conftest.py`` guarantee that:
+guard sites, which is where the level system is actually consumed. Until 2026-12-26, two
+separate stubs in ``src/tests/conftest.py`` guaranteed that (both removed under juniper-ml logging
+requirement LR-80; the private copy below still isolates this file's level changes):
 
 * ``CandidateUnit.__init__`` and ``__setstate__`` are patched to set ``self.logger = _noop_logger``
   (``conftest.py:893-913``), and ``_NoOpLogger.isEnabledFor`` returns ``level >= 30``. With
@@ -97,9 +98,8 @@ class PerLevelExercise(unittest.TestCase):
             CandidateUnit__random_seed=42,
             CandidateUnit__candidate_index=0,
         )
-        # conftest's patched __init__ has just set this to _noop_logger, whose isEnabledFor is
-        # `level >= 30` -- which makes all eight guards False. Bind the real (private) logger so
-        # the guarded blocks are reachable at all.
+        # Bind the private logger copy, so this file's set_level calls do not move the shared
+        # class-wide level other tests read.
         self.unit.logger = self.logger
 
     def _run_converted(self):

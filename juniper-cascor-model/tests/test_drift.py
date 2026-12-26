@@ -4,8 +4,10 @@
 ``juniper-cascor-worker``, while ``juniper-cascor`` itself keeps its inline ``src`` copies
 until it adopts the package (plan Wave 2, deferred). The only correctness risk of that
 deferral is **drift** between the package copy and the ``src`` copy. This test fails if any
-extracted candidate-core module diverges from its ``src`` counterpart, so divergence is a
-conscious choice (re-extract).
+extracted candidate-core module diverges from its ``src`` counterpart, or if either tree has a
+module in an extracted directory that the other lacks, so divergence is a conscious choice
+(re-extract). The gate runs both ways: a module added to ``src`` alone would otherwise ship
+nowhere, which is how cascor#814 happened (juniper-ml logging requirement LR-70).
 
 No file is allowlisted. The logger used to be (``_INTENTIONAL_DIVERGENCE``, for CW-05 gap
 #3's best-effort write), and so was never compared: the cascor#573 fixes landed in ``src``
@@ -69,9 +71,14 @@ class JuniperCascorModelDriftTest(unittest.TestCase):
             self.skipTest("juniper-cascor/src not on disk -- drift check skipped (standalone / isolated context)")
 
         missing: list[str] = []
+        not_extracted: list[str] = []
         mismatches: list[str] = []
         checked = 0
         for d in _EXTRACTED_DIRS:
+            for src_file in sorted((self.cascor_src / d).rglob("*.py")):
+                rel = src_file.relative_to(self.cascor_src)
+                if not (self.package_root / rel).is_file():
+                    not_extracted.append(str(rel))
             for pkg_file in sorted((self.package_root / d).rglob("*.py")):
                 rel = pkg_file.relative_to(self.package_root)
                 src_file = self.cascor_src / rel
@@ -85,6 +92,8 @@ class JuniperCascorModelDriftTest(unittest.TestCase):
         problems: list[str] = []
         if missing:
             problems.append("missing upstream counterpart: " + ", ".join(missing))
+        if not_extracted:
+            problems.append("in juniper-cascor/src but not extracted into juniper-cascor-model (re-extract it): " + ", ".join(not_extracted))
         if mismatches:
             problems.append(
                 "DRIFT -- these juniper-cascor-model files differ from juniper-cascor/src "
