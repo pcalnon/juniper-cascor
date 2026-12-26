@@ -149,7 +149,7 @@ predicted_classes = torch.argmax(predictions, dim=1)
 | `candidate_pool_size` | int | 16 | Number of candidates to train in parallel |
 | `candidate_epochs` | int | 100 | Epochs to train each candidate |
 | `init_output_weights` | str | "zero" | Output-weight init mode when hidden units are added: `"zero"` or `"random"` |
-| `candidate_weight_selection` | str | "best" | Weights a trained candidate keeps: `"best"` (its epoch of highest correlation) or `"last"` (as training left them). Set `"last"` to reproduce results from before this setting, or to use remote workers, which support only `"last"` for now |
+| `candidate_weight_selection` | str | "best" | Weights a trained candidate keeps: `"best"` (its epoch of highest correlation) or `"last"` (as training left them). Set `"last"` to reproduce results from before this setting. Remote workers train a `"best"` pool only when every connected worker supports it (juniper-cascor-worker 0.8.0 or later with juniper-cascor-model 0.2.0); otherwise the pool trains locally and the server logs a warning |
 | `output_epochs` | int | 100 | Epochs to train output layer |
 | `epochs_max` | int | 1000 | Legacy no-op: stored but never read by the training loop (C2b/Q1 — the REST API reports an `epochs_max` derived from the granular limits instead) |
 | `max_iterations` | int | 1000 | Maximum cascade growth iterations (`grow_network` loop bound) |

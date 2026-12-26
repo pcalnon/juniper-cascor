@@ -166,17 +166,18 @@ class TestUpdateTrainingParams:
         assert test_client.post("/v1/network", json={"input_size": 2, "output_size": 2, "candidate_weight_selection": "peak"}).status_code == 422
 
     def test_candidate_weight_selection_values_match_the_constants(self):
-        """The REST models repeat the options as a Literal; they must be the unit's options, with the unit's default."""
+        """The REST models repeat the options as a Literal; they must be the unit's options, with the network's default (the unit's
+        own default is "last", for callers that predate the setting: design note §11.6, W11)."""
         import typing
 
         from api.models.network import NetworkCreateRequest
-        from cascor_constants.constants import _CANDIDATE_UNIT_WEIGHT_SELECTION, _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS
+        from cascor_constants.constants import _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS, _CASCADE_CORRELATION_NETWORK_CANDIDATE_WEIGHT_SELECTION
 
         for model in (TrainingParams, TrainingParamUpdateRequest, NetworkCreateRequest):
             literal = [a for a in typing.get_args(model.model_fields["candidate_weight_selection"].annotation) if a is not type(None)]
             values = typing.get_args(literal[0]) if literal and typing.get_args(literal[0]) else typing.get_args(model.model_fields["candidate_weight_selection"].annotation)
             assert tuple(values) == _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS, model.__name__
-        assert NetworkCreateRequest().candidate_weight_selection == _CANDIDATE_UNIT_WEIGHT_SELECTION
+        assert NetworkCreateRequest().candidate_weight_selection == _CASCADE_CORRELATION_NETWORK_CANDIDATE_WEIGHT_SELECTION == "best"
 
     # CAS-002 (Phase 6E Sprint A-1): output_epochs is a per-output-training-phase
     # epoch budget, distinct from the global ``epochs_max``. The network already

@@ -1230,6 +1230,29 @@ class CascadeCorrelationNetwork:
             min(estimate, _CASCADE_CORRELATION_NETWORK_REMOTE_COLLECT_MAX_TIMEOUT),
         )
 
+    @staticmethod
+    def _pool_weight_selection(tasks: list) -> str:
+        """The candidate_weight_selection a pool's tasks were built with, read from its first task's training inputs.
+
+        Every task of a pool carries the same settings, taken once when the pool was built, so a change made during the
+        phase does not reach half of it. A payload without the setting predates it and keeps the last weights.
+        """
+        if not tasks:
+            return _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST
+        training_inputs = tasks[0][2]
+        if isinstance(training_inputs, dict):
+            return training_inputs.get("candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST)
+        return training_inputs[8] if len(training_inputs) >= 9 else _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST
+
+    def _remote_workers_without_pool_selection(self, tasks: list) -> int:
+        """How many registered remote workers did not advertise the pool's candidate_weight_selection when they registered.
+
+        A worker advertises a list of the values it applies; one that advertises nothing predates the setting and applies
+        "last" only. Anything but a list or tuple counts as not advertising the value (a string would match by substring).
+        """
+        selection = self._pool_weight_selection(tasks)
+        return sum(1 for capabilities in self._task_distributor.remote_worker_capabilities() if not (isinstance(honored := capabilities.get("candidate_weight_selection", (_CANDIDATE_UNIT_WEIGHT_SELECTION_LAST,)), (list, tuple)) and selection in honored))
+
     def _dispatch_to_remote_workers(
         self,
         tasks: list,
@@ -1270,6 +1293,9 @@ class CascadeCorrelationNetwork:
 
         # Convert internal task tuples to wire protocol task specs
         task_specs = []
+        # Sent with both values, so a worker never falls back to its own default for a pool that chose one (design note
+        # §11.6, W8); a worker that predates the setting ignores the key and keeps the last weights.
+        weight_selection = self._pool_weight_selection(tasks)
         # ISSUE-319 FIX (the actual stall trigger): source the per-round candidate
         # training params from the network config, NOT from positional indexing into
         # ``training_inputs``. Under the OPT-5 SharedMemory path ``training_inputs`` is a
@@ -1299,6 +1325,7 @@ class CascadeCorrelationNetwork:
                         "epochs": int(self.candidate_epochs),
                         "learning_rate": float(self.candidate_learning_rate),
                         "display_frequency": int(self.candidate_display_frequency),
+                        "candidate_weight_selection": weight_selection,
                     },
                 }
             )
@@ -1353,6 +1380,18 @@ class CascadeCorrelationNetwork:
                     "CascadeCorrelationNetwork: _dispatch_to_remote_workers: Discarding remote result with unknown candidate_id=%s (not among this round's %d dispatched task(s))",
                     tr.candidate_id,
                     len(task_specs),
+                )
+                continue
+            # A result whose weights were chosen by another rule than this pool's would be compared with candidates that
+            # followed it. The worker reports the rule it applied; a worker that predates the setting reports none and
+            # kept the last weights. Such a result is refused, and the distributor retrains the candidate locally (W10).
+            applied_selection = getattr(tr, "candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST)
+            if applied_selection != weight_selection:
+                self.logger.warning(
+                    "CascadeCorrelationNetwork: _dispatch_to_remote_workers: Discarding remote result for candidate_id=%s: the worker kept its %r weights, this pool asked for %r",
+                    tr.candidate_id,
+                    applied_selection,
+                    weight_selection,
                 )
                 continue
 
@@ -2481,10 +2520,13 @@ class CascadeCorrelationNetwork:
         results = []
         try:
             remote_available = self._task_distributor.remote_worker_count > 0
-            # A remote worker is not sent candidate_weight_selection and keeps its candidates' last weights, to be
-            # compared with local candidates that kept their best. Until the worker honors it, a pool that asks for
-            # anything but "last" stays local, the default "best" included (design note §11.4, W6).
-            remote_withheld = remote_available and getattr(self, "candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION) != _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST
+            # A pool goes to remote workers only when every registered worker advertised, at registration, that it
+            # honors this pool's candidate_weight_selection. A worker that advertises nothing is one that predates
+            # the setting and keeps its candidates' last weights, so it honors "last" only. The coordinator hands a
+            # task to whichever worker asks, so one such worker withholds a "best" pool from all of them (design
+            # note §11.6, W9). _dispatch_to_remote_workers still refuses any result that reports another rule (W10).
+            incapable_workers = self._remote_workers_without_pool_selection(tasks) if remote_available else 0
+            remote_withheld = incapable_workers > 0
 
             if process_count <= 1 and not remote_available:
                 # Sequential: no local pool, no remote workers
@@ -2493,8 +2535,9 @@ class CascadeCorrelationNetwork:
                 self.logger.debug("CascadeCorrelationNetwork: _execute_candidate_training: Completed sequential processing")
             elif remote_withheld:
                 self.logger.warning(
-                    "CascadeCorrelationNetwork: _execute_candidate_training: candidate_weight_selection=%r is not honored by remote workers; training all %d candidates locally",
-                    self.candidate_weight_selection,
+                    "CascadeCorrelationNetwork: _execute_candidate_training: candidate_weight_selection=%r is not honored by %d registered remote worker(s); training all %d candidates locally",
+                    self._pool_weight_selection(tasks),
+                    incapable_workers,
                     len(tasks),
                 )
                 results = self._execute_sequential_training(tasks) if process_count <= 1 else self._execute_parallel_training(tasks, process_count)

@@ -29,7 +29,7 @@ unpack and must still yield the module defaults.
 ``candidate_weight_selection`` (design note 2026-12-24 §11) travels the same chain
 as a ninth, appended element, and is pinned here the same way, together with the
 sequential fallback (which once rebuilt a 6-element tuple and dropped all three)
-and the gate that keeps a non-default pool off remote workers.
+and the gate that keeps a pool off remote workers that do not all honor its value (§11.6, W9).
 """
 
 from unittest.mock import MagicMock, patch
@@ -49,7 +49,7 @@ pytestmark = pytest.mark.unit
 # a default coincidentally matching the configured value.
 _PATIENCE = 7
 _CONVERGENCE = 0.25
-_SELECTION = "last"  # the non-default value ("best" is the default)
+_SELECTION = "best"  # not the CandidateUnit's own default, "last" (design note §11.6, W11)
 assert _SELECTION != _CANDIDATE_UNIT_WEIGHT_SELECTION
 
 
@@ -71,12 +71,12 @@ def _tensors(rows=10, cols=2):
     return torch.randn(rows, cols), torch.randn(rows, cols), torch.randn(rows, cols)
 
 
-def _legacy_tuple(x, y, residual, *, with_controls, with_selection=False):
+def _legacy_tuple(x, y, residual, *, with_controls, with_selection=False, selection=_SELECTION):
     """Build a training_inputs tuple in the 9-, 8- or pre-fix 6-element shape."""
     base = (x, 3, y, residual, 0.01, 10)
     if not with_controls:
         return base
-    return base + (_PATIENCE, _CONVERGENCE) + ((_SELECTION,) if with_selection else ())
+    return base + (_PATIENCE, _CONVERGENCE) + ((selection,) if with_selection else ())
 
 
 class TestGenerateCandidateTasksCarriesControls:
@@ -307,14 +307,25 @@ class TestSequentialFallbackAndRemoteGate:
         legacy = sequential.call_args.args[0][0][2]
         assert legacy[6:] == (_PATIENCE, _CONVERGENCE, _SELECTION)
 
-    @pytest.mark.parametrize("selection, remote_used", [("best", False), ("last", True)])
-    def test_only_a_last_pool_is_sent_to_remote_workers(self, selection, remote_used):
-        """Remote workers keep their candidates' last weights, so any other pool, the default "best" included, trains locally."""
+    @pytest.mark.parametrize(
+        "selection, advertised, remote_used",
+        [
+            ("best", [["last", "best"], ["last", "best"]], True),
+            ("best", [["last", "best"], None], False),  # a worker that advertises nothing predates the setting: "last" only
+            ("best", [["last", "best"], ["last"]], False),  # a new worker whose juniper-cascor-model lacks the setting
+            ("best", [["last", "best"], "best"], False),  # a string is not a list of rules, though "best" is in "best"
+            ("last", [None, ["last", "best"]], True),
+            ("last", [[], ["last", "best"]], False),  # a worker without a CandidateUnit applies no rule
+        ],
+    )
+    def test_a_pool_goes_remote_only_when_every_worker_honors_its_selection(self, selection, advertised, remote_used):
+        """The coordinator gives a task to whichever worker asks, so one worker that cannot apply the pool's rule keeps it local."""
         net = self._network()
-        net.candidate_weight_selection = selection
+        net.candidate_weight_selection = "last" if selection == "best" else "best"  # the gate reads the pool's tasks, not the network
         x, y, residual = _tensors()
-        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True)) for i in range(3)]
+        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection=selection)) for i in range(3)]
         net._task_distributor = MagicMock(remote_worker_count=2)
+        net._task_distributor.remote_worker_capabilities.return_value = [{} if a is None else {"candidate_weight_selection": a} for a in advertised]
         net._task_distributor.distribute_and_collect.return_value = ["remote-path"]
         with patch.object(net, "_execute_parallel_training", return_value=["local"]) as parallel:
             results = net._execute_candidate_training(tasks, 2, candidate_input=x, y=y, residual_error=residual)

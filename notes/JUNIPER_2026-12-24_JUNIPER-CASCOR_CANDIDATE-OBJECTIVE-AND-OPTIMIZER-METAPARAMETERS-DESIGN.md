@@ -4,9 +4,9 @@
 **Sub-Project**: juniper-cascor
 **Author**: Paul Calnon
 **License**: MIT License
-**Version**: 0.2.0
+**Version**: 0.3.0
 **Date**: 2026-12-24
-**Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and its other decisions are provisional.
+**Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and later that day that remote workers must carry it before anything is released (§11.6); its other decisions are provisional.
 **Related**: `juniper-canopy/notes/JUNIPER_2026-12-24_JUNIPER-CANOPY_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` (the dashboard side); `juniper-cambium/notes/JUNIPER_2026-12-23_JUNIPER-CAMBIUM_SUB-PROJECT-PLAN-AND-STATUS.md` (the sub-project that tracks this work, its §5.2 and §5.3)
 
 ---
@@ -252,7 +252,7 @@ The layers of §7, for this selector:
 | Snapshots | Written and restored. A snapshot without it was trained with `"last"`, the only behavior there was, and restores as `"last"`, not as the default (W7) |
 | CLI | `src/main.py`'s experiment-parameter map and `SpiralProblem` |
 | Environment | None (§11.4, W5) |
-| Remote workers | Not sent; a pool trains locally unless the selector is `"last"`, so under the default no remote worker is used (§11.4, W6) |
+| Remote workers | Sent in `training_params` with both values; a pool goes remote only when every registered worker advertises its value, and a result reporting another rule is refused (§11.6) |
 | Client | juniper-cascor-client's `FakeClient` key list and docstrings, in that repository |
 | canopy | Its note's §11 |
 
@@ -269,7 +269,7 @@ W2 is the Overtoad's ruling of 2026-12-26. The others were made for him when the
 | W3 | The reported correlation is that of the returned weights | Otherwise the pool would choose a winner on one set of weights and install another. |
 | W4 | A change applies from the next candidate-training phase | §7's rule for every candidate selector |
 | W5 | No environment variable | M4 is not ruled, and the service has no per-hyperparameter variable today. The selector is set by request, by the experiment file or `JUNIPER_CASCOR_AUTO_NETWORK`, and is echoed by `GET /v1/training/params` and kept in every snapshot. |
-| W6 | While the selector is not `"last"`, a candidate pool is trained on local workers only, and the server logs a warning when that holds back connected remote workers. **Under the default `"best"` this means no remote worker is used.** | juniper-cascor-worker reads three keys of `training_params` and builds its unit from the published juniper-cascor-model, which lacks the argument (§8's first hazard). A remote candidate would silently keep its last weights and be compared with local candidates that kept their best. Lifting the gate needs juniper-cascor-model released with the argument, the worker reading the key, and the check of M5 (phase 3). Until then a deployment that relies on remote workers sets `"last"`. |
+| W6 | **Superseded by W8 to W11 (§11.6).** While the selector is not `"last"`, a candidate pool is trained on local workers only, and the server logs a warning when that holds back connected remote workers. **Under the default `"best"` this means no remote worker is used.** | juniper-cascor-worker reads three keys of `training_params` and builds its unit from the published juniper-cascor-model, which lacks the argument (§8's first hazard). A remote candidate would silently keep its last weights and be compared with local candidates that kept their best. Lifting the gate needs juniper-cascor-model released with the argument, the worker reading the key, and the check of M5 (phase 3). Until then a deployment that relies on remote workers sets `"last"`. |
 | W7 | A snapshot written before the selector restores as `"last"` | It was trained with `"last"`, so a resumed run keeps training the way it started. Restoring the default would make a resumed run differ from the run it continues. |
 
 ### 11.5 Tests
@@ -278,7 +278,83 @@ W2 is the Overtoad's ruling of 2026-12-26. The others were made for him when the
 - The default is `"best"`, and `"best"` returns the best visited epoch: a unit whose update is forced uphill for a few epochs and then downhill returns the weights it had at the top, and reports their correlation. A unit pushed downhill from the start returns its initial weights.
 - A value outside the options is refused by the unit and by each REST model.
 - The path: the value set on the network reaches the unit in the shared-memory payload, the legacy tuple and the sequential fallback; it is echoed by `get_training_params` after a `PATCH`; it survives a snapshot round trip.
-- The remote gate: with remote workers connected, no task is sent to them under `"best"`, and tasks are sent under `"last"`.
+- The remote path: §11.6.4.
+
+### 11.6 Remote workers carry the selector
+
+The Overtoad ruled on 2026-12-26: "Build the worker change now, release nothing until workers carry the setting." With the default `"best"`, a pool now goes to remote workers again, and a worker returns each candidate's best-epoch weights with the correlation of those weights.
+
+#### 11.6.1 The rule: a result never carries weights chosen by another rule
+
+Three pieces work together, and a fourth makes "no key means last" true for every worker ever published.
+
+- **The server says which rule (W8).** `training_params` carries `candidate_weight_selection`, with both values, read from the pool's own tasks so it matches what the pool's local candidates use.
+- **The worker says what it can do (W9).** At registration a worker lists, in its `capabilities`, the values its installed juniper-cascor-model applies: `["last", "best"]` when `CandidateUnit` takes the argument, `["last"]` when it does not, `[]` when no `CandidateUnit` imports. A worker that lists nothing predates the setting and is read as `["last"]`. A pool goes remote only when **every** registered worker lists its value, because service-core's coordinator gives a task to whichever worker asks and has no per-task eligibility. Otherwise the pool trains locally and the server logs a warning naming how many workers lack the value: W6's fallback, now only for fleets that need it.
+- **The worker says what it did, and the server checks (W10).** A worker's result reports `candidate_weight_selection`, the rule its unit applied. The server compares it with the pool's value and drops a result that differs, so the task distributor retrains that candidate locally. A result that reports nothing came from a worker that kept the last weights. This catches what the dispatch rule cannot: a worker that registers during a round, or one that lists more than it applies.
+- **A unit not told which rule keeps the last weights (W11).** `_CANDIDATE_UNIT_WEIGHT_SELECTION`, the unit constructor's own default, is `"last"`, in cascor and in the juniper-cascor-model copy. The setting's default, `"best"`, is the network's and the REST models', and the network passes it to every unit it builds, so no network trains differently. The reason is a worker already published: juniper-cascor-worker 0.7.0 builds its units without the argument and accepts any juniper-cascor-model `>=0.1.1`. If the model package shipped a unit default of `"best"`, upgrading the model alone would turn every 0.7.0 worker to best weights, under old servers too, while reporting no rule, which W10 reads as `"last"`. Measured in §11.6.4: with the unit default at `"best"`, worker 0.7.0 on the new model returns best-epoch weights for a `"last"` pool and the new server accepts them.
+
+A new worker that is not sent the key applies `"last"` (W7's convention for a snapshot without it): a server that does not send it expects the old behavior. A worker asked for a value its model cannot apply fails the task with an error and reports no rule, so the server retrains it locally.
+
+#### 11.6.2 Mixed versions
+
+| Server | Worker (model) | `"best"` pool | `"last"` pool |
+|---|---|---|---|
+| This change | This change (new model) | Remote; matches local | Remote; matches local |
+| This change | 0.7.0 (0.1.1) | Local, warning; a forced dispatch is refused by W10 | Remote; matches local |
+| This change | 0.7.0 (new model) | Local, warning (it advertises nothing) | Remote; last weights by W11 |
+| This change | This change (0.1.1) | Local, warning (it advertises `["last"]`) | Remote |
+| juniper-cascor#836 | This change | Local (#836's gate, W6) | Remote, no key sent; the worker applies `"last"` |
+| Before #836 (0.16.1) | This change | No such setting | Remote, no key sent; the worker applies `"last"` |
+
+#### 11.6.3 Where it lives
+
+No juniper-service-core change: the task payload passes through it unread, results are parsed by cascor's own `CascorWorkerTaskProtocol.parse_result`, and its registry already keeps each worker's `capabilities` (`WorkerRegistry.get_all_workers`, in every 0.8.x release). In cascor: `_execute_candidate_training` with `_remote_workers_without_pool_selection` (W9), `_dispatch_to_remote_workers` (W8, W10), `_pool_weight_selection`, `TaskDistributor.remote_worker_capabilities`, `TaskResult.candidate_weight_selection` with `parse_result`, and the constant (W11) in both copies. In juniper-cascor-worker (juniper-cascor-worker#261): `task_executor.execute_training_task` (reads the key, refuses what the model cannot apply, passes it explicitly, reports it), `supported_weight_selections`, the result message, and `_build_capabilities`.
+
+#### 11.6.4 Evidence
+
+`util/ad-hoc/2026-12-26_remote_weight_selection_e2e.py` serves cascor's app over TCP, starts a real worker process from a chosen environment, and trains one fixed-seed pool of four candidates locally, by direct remote dispatch (which bypasses W9, so W10's refusals show), and through `_execute_candidate_training` (the cascade's entry, which applies W9 and retries locally). `util/ad-hoc/2026-12-26_remote_weight_selection_e2e_matrix.bash` runs every case below but the counterfactual, which was run by setting the juniper-cascor-model copy's `_CANDIDATE_UNIT_WEIGHT_SELECTION` back to `"best"` for one run and restoring it.
+
+The learning rate must make the rules differ without growing a weight past 100, which cascor's result check refuses for a remote result (and not for a local one). At unit input scale the rates that separate the rules (50, as §11.5 found) grow weights past 100, so the runs scale the inputs by 10 at rate 0.5, which drives the pre-activation as rate 50 does at unit scale. There `"best"` and `"last"` differ by up to 0.32 in a weight and 0.050 in correlation; the largest weight is 1.45.
+
+| Case | Advertised | Direct remote results accepted | Through the cascade | Remote vs local |
+|---|---|---|---|---|
+| New server, new worker, `"best"` | `["last","best"]` | 4 of 4 | 1 task remote | equal (0.0) |
+| New server, new worker, `"last"` | `["last","best"]` | 4 of 4 | 1 task remote | equal (0.0) |
+| New server, worker 0.7.0 + model 0.1.1, `"best"` | absent | 0 of 4 (W10) | local only (W9) | local results equal |
+| New server, worker 0.7.0 + model 0.1.1, `"last"` | absent | 4 of 4 | 1 task remote | equal (0.0) |
+| New server, worker 0.7.0 + new model, `"best"` | absent | 0 of 4 | local only | local results equal |
+| New server, worker 0.7.0 + new model, `"last"` | absent | 4 of 4 | 1 task remote | equal (0.0) |
+| Same, with the unit default set back to `"best"` (counterfactual for W11) | absent | 4 of 4 | 1 task remote | **differ by 0.32 (best weights accepted for a `"last"` pool)** |
+| #836 server, new worker, `"best"` | `["last","best"]` | 4 of 4, last weights (#836 has no W10) | local only (#836's gate) | direct differs by 0.32; cascade equal |
+| #836 server, new worker, `"last"` | `["last","best"]` | 4 of 4 | 1 task remote | equal (0.0) |
+| Server before #836, new worker | `["last","best"]` | 4 of 4 | 1 task remote | equal (0.0) |
+| Server before #836, worker 0.7.0 + model 0.1.1 | absent | 4 of 4 | 1 task remote | equal (0.0) |
+
+**`"last"` stays bit-identical on the remote path.** The remote weights, biases and correlations of every `"last"` case above (new and #836 servers, new and old workers, new and old models) equal, array for array, those of the server before #836 with worker 0.7.0 and model 0.1.1. The remote `"best"` arrays differ from them, as they should.
+
+"Through the cascade" sends one task remote because local slots fill first: the task distributor sends only the overflow beyond the local capacity (one process here) to idle remote workers.
+
+#### 11.6.5 Decisions, provisional
+
+The Overtoad has ruled the goal; the mechanism was chosen for him and stands until he rules otherwise.
+
+| ID | Decision | Reason |
+|---|---|---|
+| W8 | `training_params` carries `candidate_weight_selection` with both values, from the pool's tasks | A worker never falls back to its own default for a pool that chose a value |
+| W9 | A pool goes remote only when every registered worker advertises its value; a worker that advertises nothing honors `"last"` only | The coordinator cannot route a task by capability, and adding that would need a juniper-service-core release |
+| W10 | A result reporting another rule than the pool's is dropped and retrained locally; one reporting nothing means `"last"` | Catches a worker that registers mid-round or misreports, and needs no service-core change |
+| W11 | The unit constructor's own default is `"last"`; the setting's default stays `"best"` at the network, REST and canopy | Without it, worker 0.7.0 on a new model silently keeps best weights under every server. This is a second default (§8's third hazard); it decides only what a caller that does not name the setting gets, and no caller in cascor relies on it. |
+
+#### 11.6.6 Release order
+
+Nothing is released. When the Overtoad releases this work:
+
+1. **juniper-cascor-model** (next minor, 0.2.0): the unit with the setting and W11. It must not be released from a commit between juniper-cascor#836 and this change, whose unit default was `"best"`.
+2. **juniper-cascor-worker** (next minor, 0.8.0), with its floor raised to `juniper-cascor-model>=0.2.0`. The worker's code works with model 0.1.1 too (it advertises `["last"]`), so the floor makes `"best"` available rather than keeping the worker correct.
+3. **juniper-cascor** (next minor): server, W9 to W11. It does not depend on the worker package and may ship before or after it: until workers advertise `"best"`, a `"best"` pool trains locally, as under #836.
+4. **juniper-canopy**: no change in this step; it already shows the setting.
+
+juniper-service-core needs no release.
 
 ## 12. Documents the implementation updates
 
@@ -290,3 +366,4 @@ W2 is the Overtoad's ruling of 2026-12-26. The others were made for him when the
 |---|---|---|
 | 2026-12-24 | 0.1.0 | First issue. |
 | 2026-12-26 | 0.2.0 | §11: the third selector, `candidate_weight_selection`, with decisions W1 to W7; W2, the default `"best"`, ruled by the Overtoad. The former §11 and §12 are now §12 and §13. |
+| 2026-12-26 | 0.3.0 | §11.6: remote workers carry the selector (the Overtoad's ruling of 2026-12-26), decisions W8 to W11, which supersede W6; the evidence and the release order. |

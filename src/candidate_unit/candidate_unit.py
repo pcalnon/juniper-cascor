@@ -601,7 +601,7 @@ class CandidateUnit:
         actual_epochs_completed = 0
         self.logger.debug("CandidateUnit: train: Early stopping enabled: %s, Patience: %s", self.early_stopping, self.patience)
 
-        # candidate_weight_selection == "best" (the default): keep a copy of the weights whose measured |correlation| is the
+        # candidate_weight_selection == "best" (the network's default): keep a copy of the weights whose measured |correlation| is the
         # highest so far. "last" keeps nothing and does no extra work, so its arithmetic is exactly the behavior before the
         # setting existed, and it reproduces earlier results.
         keep_best = getattr(self, "weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION) == "best"

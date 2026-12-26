@@ -266,6 +266,35 @@ class TestRemoteDispatchCandidateIdMapping:
         )
 
     @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "pool, reported, kept",
+        [("best", "best", True), ("best", None, False), ("best", "last", False), ("last", None, True), ("last", "last", True), ("last", "best", False)],
+    )
+    def test_a_result_kept_by_another_rule_is_refused(self, pool, reported, kept):
+        """The worker is sent the pool's candidate_weight_selection, and a result reporting another rule is dropped, for the
+        distributor to retrain locally (design note §11.6, W8 and W10). A result reporting none came from a worker that predates
+        the setting, which keeps the last weights."""
+        import dataclasses
+
+        import torch
+
+        net = _make_network()
+        tasks = self._make_tasks([3])
+        tasks[0][2]["candidate_weight_selection"] = pool
+        result = self._make_result(3)
+        if reported is not None:
+            result = dataclasses.replace(result, candidate_weight_selection=reported)
+        coord = mock.MagicMock()
+        coord.collect_results.return_value = [result]
+        net._worker_coordinator = coord
+
+        results = net._dispatch_to_remote_workers(tasks, torch.zeros((4, 2)), torch.zeros((4, 2)), torch.zeros((4, 2)))
+
+        _round_id, sent_specs, _tensors = coord.submit_tasks.call_args.args
+        assert sent_specs[0]["training_params"]["candidate_weight_selection"] == pool
+        assert [r.candidate_id for r in results] == ([3] if kept else [])
+
+    @pytest.mark.unit
     def test_global_candidate_ids_do_not_crash_conversion(self):
         """Remote results whose global id >= len(task_specs) must convert cleanly.
 

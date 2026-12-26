@@ -445,9 +445,12 @@ class TestCandidateWeightSelection:
         return calls
 
     @pytest.mark.unit
-    def test_last_returns_the_weights_of_the_final_update(self):
-        """ "last" is the behavior from before the setting: the weights the final update left, measured once more."""
-        unit = self._unit(CandidateUnit__weight_selection="last")
+    @pytest.mark.parametrize("kwargs", [{}, {"CandidateUnit__weight_selection": "last"}], ids=["default", "last"])
+    def test_last_returns_the_weights_of_the_final_update(self, kwargs):
+        """ "last" is the behavior from before the setting: the weights the final update left, measured once more. A unit not
+        told which to keep keeps these, as a worker that predates the setting builds its units (design note §11.6, W11)."""
+        unit = self._unit(**kwargs)
+        assert unit.weight_selection == "last"
         self._up_then_down(unit, self._EPOCHS_UP)  # it climbs and falls, so its best epoch is not its last
         reversing, seen = unit._update_weights_and_bias, {}
 
@@ -463,8 +466,7 @@ class TestCandidateWeightSelection:
         assert result.correlation == unit._get_correlations(output=unit.forward(x), residual_error=residual).correlation
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("kwargs", [{}, {"CandidateUnit__weight_selection": "best"}], ids=["default", "best"])
-    def test_best_returns_the_weights_of_the_highest_epoch_not_the_last(self, kwargs):
+    def test_best_returns_the_weights_of_the_highest_epoch_not_the_last(self):
         start, climbed = self._train(self._unit(), 0), self._unit()
         climbed_result = self._train(climbed, self._EPOCHS_UP)
         assert abs(climbed_result.correlation) > abs(start.correlation) + 0.01, "precondition: three uphill epochs climbed"
@@ -474,8 +476,7 @@ class TestCandidateWeightSelection:
         last_result = self._train(last, 12)
         assert abs(last_result.correlation) < abs(climbed_result.correlation) - 0.01, "precondition: nine downhill epochs fell"
 
-        best = self._unit(**kwargs)
-        assert best.weight_selection == "best"
+        best = self._unit(CandidateUnit__weight_selection="best")
         calls = self._up_then_down(best, self._EPOCHS_UP)
         best_result = self._train(best, 12)
         assert calls["n"] == 12  # every epoch ran: the selector does not stop training

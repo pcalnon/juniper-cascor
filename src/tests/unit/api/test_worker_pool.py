@@ -229,3 +229,15 @@ def test_the_retired_own_pool_is_refused(monkeypatch):
     monkeypatch.setenv("JUNIPER_CASCOR_REMOTE_WORKERS_POOL", "own")
     with pytest.raises(ValidationError, match="remote_workers_pool"):
         Settings(auto_start=False)
+
+
+@pytest.mark.parametrize("reported, expected", [({}, "last"), ({"candidate_weight_selection": "best"}, "best"), ({"candidate_weight_selection": "last"}, "last")])
+def test_a_result_carries_the_weight_selection_its_worker_reports(reported, expected):
+    """A worker reports which weights it kept; one that reports nothing predates the setting and kept the last (design note §11.6, W10)."""
+    from api.workers.shared_pool import CascorWorkerTaskProtocol
+
+    msg = {"type": "task_result", "task_id": "t-1", "candidate_id": 0, "correlation": 0.25, "success": False, "epochs_completed": 0, "tensor_manifest": {}, **reported}
+
+    parsed = CascorWorkerTaskProtocol().parse_result("worker-1", msg, {})
+
+    assert parsed is not None and parsed.result.candidate_weight_selection == expected
