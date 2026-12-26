@@ -34,7 +34,7 @@ RestartSec=5
 
 # Resource limits (higher for training workloads)
 MemoryMax=4G
-CPUQuota=400%%
+CPUQuota=400%
 
 # Security hardening
 NoNewPrivileges=true
