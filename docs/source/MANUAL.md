@@ -228,9 +228,10 @@ log_config/
 
 **Key Features**:
 
-- Extended log levels: TRACE (5), VERBOSE (7), FATAL (60)
+- Extended log levels: TRACE (1), VERBOSE (5), FATAL (60)
 - Configurable via YAML or code
-- Environment variable override: `CASCOR_LOG_LEVEL`
+- Environment variables: `JUNIPER_CASCOR_LOG_LEVEL` (the deprecated `CASCOR_LOG_LEVEL` still works) and `JUNIPER_CASCOR_LOG_DIR`; see `REFERENCE.md` § Logging Overhead
+- A second, byte-gated copy ships in the `juniper-cascor-model` package
 - Performance logging helpers
 
 **Usage**:

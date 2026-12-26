@@ -584,13 +584,18 @@ self.output_bias = torch.randn(..., requires_grad=True)
 
 ### Logging Overhead
 
-**Log level control via environment:**
+**Log level and directory via environment** (read when `cascor_constants` is imported, so set them before the process starts):
 
 ```bash
-export CASCOR_LOG_LEVEL=WARNING  # Production/benchmarking
-export CASCOR_LOG_LEVEL=DEBUG    # Development
-export CASCOR_LOG_LEVEL=TRACE    # Maximum verbosity
+export JUNIPER_CASCOR_LOG_LEVEL=WARNING  # Production/benchmarking
+export JUNIPER_CASCOR_LOG_LEVEL=DEBUG    # Development
+export JUNIPER_CASCOR_LOG_LEVEL=TRACE    # Maximum verbosity
+export JUNIPER_CASCOR_LOG_DIR=/path/to/logs  # Where juniper_cascor.log is written
 ```
+
+`CASCOR_LOG_LEVEL` is the deprecated name: it still works with a `DeprecationWarning`, and `JUNIPER_CASCOR_LOG_LEVEL` wins when both are set. Without `JUNIPER_CASCOR_LOG_DIR`, a checkout (and the image) logs to `<repo>/logs/`, and an installed copy logs to `$XDG_STATE_HOME/juniper/juniper-cascor/logs/` (`~/.local/state/...` when unset). A log file cascor cannot write falls back to the console with one notice on stderr; training continues.
+
+The logger ships in two copies: `src/log_config/` and the `juniper-cascor-model` package that the distributed worker imports. The package's copy is generated from `src/` and byte-gated against it, so both behave the same.
 
 **Conditional logging in hot paths:**
 
@@ -603,14 +608,16 @@ if self.logger.isEnabledFor(logging.DEBUG):
 
 **Extended log levels** (from low to high):
 
-- TRACE (5)
-- VERBOSE (8)
+- TRACE (1)
+- VERBOSE (5)
 - DEBUG (10)
 - INFO (20)
 - WARNING (30)
 - ERROR (40)
 - CRITICAL (50)
 - FATAL (60)
+
+At TRACE or VERBOSE, `.trace()` and `.verbose()` calls on a logger from `LogConfig.get_logger()` are lost until cascor#679 is fixed; the `Logger` class's own methods work.
 
 **Recommendation**: Use `WARNING` or higher for production runs and benchmarking to minimize logging overhead.
 
