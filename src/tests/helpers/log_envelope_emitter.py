@@ -7,11 +7,10 @@ Author:      Paul Calnon
 License:     MIT License
 
 WHY THIS IS A SCRIPT, RUN IN A CHILD PROCESS
-The test session's ``conftest.py`` replaces ``Logger._log_at_level`` with a no-op for the WHOLE
-session (the autouse, session-scoped ``_cache_logging_system`` fixture). An in-process emit would
-therefore exercise nothing: the filter, the ``print`` and the ``open``/``write`` are all stubbed
-out, and a test built on them passes whatever the envelope looks like. A fresh interpreter has no
-conftest, so this is the real emit path end to end -- including two production conditions the
+Until 2026-12-26 the test session's ``conftest.py`` replaced ``Logger._log_at_level`` with a no-op
+for the whole session (the ``_cache_logging_system`` fixture, removed under juniper-ml logging
+requirement LR-80), so an in-process emit exercised nothing. A fresh interpreter still starts with
+clean process-wide logging state and no conftest, so this is the real emit path end to end -- including two production conditions the
 in-process path cannot reproduce at all:
 
 * stdout is a PIPE here, exactly as it is a redirected file under juniper-ml's launchers, so

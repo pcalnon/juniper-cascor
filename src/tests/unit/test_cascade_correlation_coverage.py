@@ -496,8 +496,9 @@ class TestCandidateCreation:
 class TestRealLoggerSmoke:
     """Smoke test exercising fit() with a real logger (CR-073).
 
-    The _NoOpLogger session fixture replaces the entire logging system with
-    no-ops for speed.  This single test verifies that the real logging
+    Until 2026-12-26 a _NoOpLogger session fixture replaced the logging system
+    with no-ops for speed (removed under juniper-ml logging requirement LR-80).
+    This test verifies that the real logging
     code-paths (format strings, level checks, etc.) do not raise exceptions
     when a standard-library logger at WARNING level is attached.
     """

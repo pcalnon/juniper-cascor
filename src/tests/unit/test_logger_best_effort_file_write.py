@@ -15,8 +15,8 @@ through ``LogConfig``) raised ``ValueError: Unable to configure handler 'handler
 service's ``configure_logging`` raised from its ``RotatingFileHandler``.
 
 WHY A SUBPROCESS
-``src/tests/conftest.py`` stubs ``Logger._log_at_level`` for the whole session, so the emit path is
-unreachable in-process, and the notice is once per process, which only a fresh process can count.
+The notice is once per process, which only a fresh process can count. (Until 2026-12-26
+``src/tests/conftest.py`` also stubbed ``Logger._log_at_level`` for the whole session.)
 """
 
 from __future__ import annotations

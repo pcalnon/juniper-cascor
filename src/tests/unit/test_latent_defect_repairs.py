@@ -16,10 +16,9 @@ Pins the REAL success behavior that was previously unreachable:
    (unreachable after the tuple-index defaulting above it) was removed; the
    valid-tensor behavior is pinned unchanged here.
 4. ``_init_logging_system`` — the real body was monkey-patched away for the
-   entire unit run by the autouse ``_cache_logging_system`` fixture; the test
-   below executes the genuine method via the ``real_init_logging_system``
-   conftest fixture so regressions in it are visible again, while the
-   suite-wide fast-logging fixture stays in place for every other test.
+   entire unit run by the autouse ``_cache_logging_system`` fixture (removed
+   2026-12-26, juniper-ml logging requirement LR-80); the test below executes
+   the genuine method via the ``real_init_logging_system`` conftest fixture.
 """
 import pathlib
 

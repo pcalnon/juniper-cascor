@@ -70,6 +70,21 @@ from log_config.logger.logger import Logger
 # from inspect import currentframe, getframeinfo
 
 
+def _named_logger_level_method(named_logger: logging.Logger, level_number: int):
+    """Return ``named_logger``'s method for one custom level: ``named_logger.trace(msg, *args)``.
+
+    It emits through ``named_logger`` (its level, its handlers), with ``stacklevel=2`` so the record
+    names the caller rather than this wrapper (cascor#679).
+    """
+
+    def log_for_level(message, *args, **kwargs) -> None:
+        if named_logger.isEnabledFor(level_number):
+            kwargs.setdefault("stacklevel", 2)
+            named_logger._log(level_number, message, args, **kwargs)
+
+    return log_for_level
+
+
 ########################################################################################################################################
 # LogConfig Class Definition
 class LogConfig(object):
@@ -158,12 +173,16 @@ class LogConfig(object):
         # Get the actual configured root logger instead of the custom logger instance
         self.logger = logging.getLogger(_LOGGER_NAME)  # This gets the properly configured named logger
 
-        # Copy the custom logging methods from the custom logger to the named logger
-        # TODO: Use method names (lowercase) from methods_dict instead of level names (uppercase) from custom_names_list
+        # Give the named logger a method per custom level (trace, verbose, fatal) that emits through
+        # the named logger itself, so its records reach the YAML handlers and its own level decides.
+        # cascor#679: these used to be the custom Logger instance's closures, bound with __get__, which
+        # made the named logger the closure's `message` argument (every call raised inside logging's
+        # formatter and the record was lost) and, even unbound, emitted through the custom instance's
+        # handlers rather than the named logger's.
         for level_name in self.custom_logger.log_level_custom_names_list:
             method_name = self.custom_logger.log_level_methods_dict[level_name]  # Convert "TRACE" -> "trace"
             if hasattr(self.custom_logger, method_name):
-                setattr(self.logger, method_name, getattr(self.custom_logger, method_name).__get__(self.logger, type(self.logger)))
+                setattr(self.logger, method_name, _named_logger_level_method(self.logger, Logger.getLevelNumber(level_name)))
         # Logger.debug(f"LogConfig: __init__: Using named logger '{_LOGGER_NAME}': Type: {type(self.logger)}, Value: {self.logger}")  # B907
         Logger.debug(f"LogConfig: __init__: Using named logger {_LOGGER_NAME!r}: Type: {type(self.logger)}, Value: {self.logger}")
         Logger.debug(f"LogConfig: __init__: Named logger handlers: {self.logger.handlers}")
