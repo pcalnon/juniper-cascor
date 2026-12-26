@@ -6,7 +6,7 @@
 **License**: MIT License
 **Version**: 0.2.0
 **Date**: 2026-12-24
-**Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); its decisions W1 to W6 are provisional.
+**Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and its other decisions are provisional.
 **Related**: `juniper-canopy/notes/JUNIPER_2026-12-24_JUNIPER-CANOPY_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` (the dashboard side); `juniper-cambium/notes/JUNIPER_2026-12-23_JUNIPER-CAMBIUM_SUB-PROJECT-PLAN-AND-STATUS.md` (the sub-project that tracks this work, its §5.2 and §5.3)
 
 ---
@@ -218,21 +218,23 @@ The Overtoad directed on 2026-12-26 that a change made in juniper-cambium be bro
 
 Cambium's recurrent candidate pool measured how much that matters there (`juniper-cambium/reports/2026-12-26_recurrent-pool-rounding-sensitivity/README.md`, a private repository). Near a latch a recurrent candidate's correlation rose and fell by large amounts from one epoch to the next. Which epoch happened to be last then decided the trained unit's correlation, and a perturbation the size of one rounding error in the input moved it from about 0.55 to about 0.29. Returning each candidate's best epoch instead kept the result in a narrow band. Cambium adopted that rule (its plan's P14).
 
-cascor's static candidates are smoother, and whether the rule changes a cascor result is not measured. That is why it is a selector with today's behavior as its default, and not a change of behavior.
+cascor's static candidates are smoother. On random data at the learning rates cascor uses, every candidate's correlation rose on every epoch, so `"best"` returned exactly the last weights; only at a learning rate of 50 did they differ (§11.5). Whether it changes a result on real data is not measured. The Overtoad ruled on 2026-12-26 that `"best"` is the default and `"last"` the opt-in value that reproduces earlier results.
 
 ### 11.2 The selector
 
 | Name | Values | Default |
 |---|---|---|
-| `candidate_weight_selection` | `"last"`, `"best"` | `"last"` |
+| `candidate_weight_selection` | `"best"`, `"last"` | `"best"` |
 
-- `"last"` is today's behavior, on today's code path: the unit does no extra work and keeps no copies, so a network built without the selector trains bit-identically (§3's rule).
-- `"best"`: at each epoch the unit measures the correlation of its current weights before updating them, as it does today, and keeps a copy of the weights and bias whenever that absolute correlation is the highest seen so far. When training stops it measures the final weights once more, as today, and if the kept copy's correlation is higher it restores the copy and measures again.
+- `"last"` is the behavior from before the selector, on its code path: the unit does no extra work and keeps no copies, so it trains bit-identically to an earlier release. It is how to reproduce an earlier result.
+- `"best"`, the default: at each epoch the unit measures the correlation of its current weights before updating them, as it does today, and keeps a copy of the weights and bias whenever that absolute correlation is the highest seen so far. When training stops it measures the final weights once more, as today, and if the kept copy's correlation is higher it restores the copy and measures again.
 - **The correlation a candidate reports is that of the weights it returns**, under both values. The pool chooses its winner on that number (`_select_best_candidates` compares absolute correlations), and the installed unit is the one that number describes.
 - A tie keeps the earlier epoch: the copy is replaced only on a strictly higher value.
 - Early stopping is unchanged. It still decides when training stops; the selector decides only which of the visited weights are returned.
 
 Under `"best"` a candidate's reported correlation can only rise or stay the same against `"last"` for the same path, because the final weights are one of the candidates for "best". The path itself is the same: the selector never changes an update.
+
+**The default is a change of behavior.** A network built without the selector no longer trains bit-identically to an earlier release whenever one of its candidates' correlation falls before training stops. §3's rule, that the default must not move, governs the two selectors above; for this one the Overtoad ruled otherwise. `"last"` gets the old results back.
 
 ### 11.3 Where it travels
 
@@ -247,10 +249,10 @@ The layers of §7, for this selector:
 | Local process pool | The shared-memory metadata, the legacy tuple (a ninth element, appended) and the sequential-fallback tuple. The fallback tuple carried six elements and so dropped `candidate_patience` and `candidate_convergence_threshold` (a CASCOR-505 gap); it now carries all nine. |
 | REST models | `NetworkCreateRequest`, `TrainingParams`, `TrainingParamUpdateRequest` |
 | Lifecycle | `updatable_keys` and the echo in `get_training_params` |
-| Snapshots | Written and restored; a snapshot without it loads as `"last"` |
+| Snapshots | Written and restored. A snapshot without it was trained with `"last"`, the only behavior there was, and restores as `"last"`, not as the default (W7) |
 | CLI | `src/main.py`'s experiment-parameter map and `SpiralProblem` |
 | Environment | None (§11.4, W5) |
-| Remote workers | Not sent; a pool trains locally instead (§11.4, W6) |
+| Remote workers | Not sent; a pool trains locally unless the selector is `"last"`, so under the default no remote worker is used (§11.4, W6) |
 | Client | juniper-cascor-client's `FakeClient` key list and docstrings, in that repository |
 | canopy | Its note's §11 |
 
@@ -258,24 +260,25 @@ The layers of §7, for this selector:
 
 ### 11.4 Decisions, provisional
 
-Each was made for the Overtoad when the work was assigned, and stands until he rules otherwise.
+W2 is the Overtoad's ruling of 2026-12-26. The others were made for him when the work was assigned and stand until he rules otherwise.
 
 | ID | Decision | Reason |
 |---|---|---|
 | W1 | The name `candidate_weight_selection`, the values `"last"` and `"best"` | Fits the other `candidate_*` settings and says what is chosen. `"best"` is meant as "highest absolute correlation", the quantity the unit maximizes today. When `candidate_objective` exists, `"best"` follows the objective the unit is trained on, which is why the name does not say "correlation". |
-| W2 | The default is `"last"` | §3's rule: the default must not move. Measured by a fixed-seed test that compares a network's candidates with and without the selector named. |
+| W2 | **Ruled**: the default is `"best"`; `"last"` is the opt-in value that reproduces earlier results | The Overtoad, 2026-12-26. `"last"` is held bit-identical to the behavior before the selector by a fixed-seed check against `origin/main` (§11.5). |
 | W3 | The reported correlation is that of the returned weights | Otherwise the pool would choose a winner on one set of weights and install another. |
 | W4 | A change applies from the next candidate-training phase | §7's rule for every candidate selector |
 | W5 | No environment variable | M4 is not ruled, and the service has no per-hyperparameter variable today. The selector is set by request, by the experiment file or `JUNIPER_CASCOR_AUTO_NETWORK`, and is echoed by `GET /v1/training/params` and kept in every snapshot. |
-| W6 | While the selector is not `"last"`, a candidate pool is trained on local workers only, and the server logs a warning when that holds back connected remote workers | juniper-cascor-worker reads three keys of `training_params` and builds its unit from the published juniper-cascor-model, which lacks the argument (§8's first hazard). A remote candidate would silently keep its last weights and be compared with local candidates that kept their best. Lifting the gate needs juniper-cascor-model released with the argument, the worker reading the key, and the check of M5. |
+| W6 | While the selector is not `"last"`, a candidate pool is trained on local workers only, and the server logs a warning when that holds back connected remote workers. **Under the default `"best"` this means no remote worker is used.** | juniper-cascor-worker reads three keys of `training_params` and builds its unit from the published juniper-cascor-model, which lacks the argument (§8's first hazard). A remote candidate would silently keep its last weights and be compared with local candidates that kept their best. Lifting the gate needs juniper-cascor-model released with the argument, the worker reading the key, and the check of M5 (phase 3). Until then a deployment that relies on remote workers sets `"last"`. |
+| W7 | A snapshot written before the selector restores as `"last"` | It was trained with `"last"`, so a resumed run keeps training the way it started. Restoring the default would make a resumed run differ from the run it continues. |
 
 ### 11.5 Tests
 
-- The default is unchanged: a fixed seed, a unit built without the argument and one built with `"last"`, equal weights, bias and correlation after training.
-- `"best"` returns the best visited epoch: a unit whose update is forced uphill for a few epochs and then downhill returns the weights it had at the top, and reports their correlation. A unit pushed downhill from the start returns its initial weights.
+- `"last"` returns exactly the weights the final update left, and reports their correlation. Beside the tests, `util/ad-hoc/2026-12-26_candidate_weight_selection_last_parity.py` trains 16 fixed-seed units (four seeds, one and two outputs, with and without early stopping) from `origin/main` and from this tree under `"last"`: the digests are equal at learning rates 0.5 and 50. Under the default they are equal at 0.5 and differ at 50, the only rate at which a candidate's correlation fell.
+- The default is `"best"`, and `"best"` returns the best visited epoch: a unit whose update is forced uphill for a few epochs and then downhill returns the weights it had at the top, and reports their correlation. A unit pushed downhill from the start returns its initial weights.
 - A value outside the options is refused by the unit and by each REST model.
 - The path: the value set on the network reaches the unit in the shared-memory payload, the legacy tuple and the sequential fallback; it is echoed by `get_training_params` after a `PATCH`; it survives a snapshot round trip.
-- The remote gate: with remote workers connected and `"best"` selected, no task is sent to them.
+- The remote gate: with remote workers connected, no task is sent to them under `"best"`, and tasks are sent under `"last"`.
 
 ## 12. Documents the implementation updates
 
@@ -286,4 +289,4 @@ Each was made for the Overtoad when the work was assigned, and stands until he r
 | Date | Version | Change |
 |---|---|---|
 | 2026-12-24 | 0.1.0 | First issue. |
-| 2026-12-26 | 0.2.0 | §11: the third selector, `candidate_weight_selection`, with provisional decisions W1 to W6. The former §11 and §12 are now §12 and §13. |
+| 2026-12-26 | 0.2.0 | §11: the third selector, `candidate_weight_selection`, with decisions W1 to W7; W2, the default `"best"`, ruled by the Overtoad. The former §11 and §12 are now §12 and §13. |

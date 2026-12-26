@@ -19,6 +19,7 @@ from cascor_constants.constants_api import (
     _PROJECT_API_NETWORK_OUTPUT_SIZE_DEFAULT,
     _PROJECT_API_NETWORK_PATIENCE_DEFAULT,
 )
+from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION
 
 
 class NetworkCreateRequest(BaseModel):
@@ -86,6 +87,10 @@ class NetworkCreateRequest(BaseModel):
         "sigmoid",
         "relu",
     ] = Field(_PROJECT_API_NETWORK_ACTIVATION_FUNCTION_DEFAULT, description="Hidden-unit activation function (defaults to Tanh)")
+    # Which weights a trained candidate keeps (juniper-cascor design note 2026-12-24 §11); "best" is the default, "last"
+    # reproduces results from before the setting existed. The values repeat
+    # _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_OPTIONS, and a test holds them equal; the default is that one constant.
+    candidate_weight_selection: Literal["last", "best"] = Field(_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION, description="Which weights a trained candidate keeps: 'best' (its epoch of highest correlation, the default) or 'last' (as training left them, the behavior before this setting)")
 
 
 class NetworkInfo(BaseModel):

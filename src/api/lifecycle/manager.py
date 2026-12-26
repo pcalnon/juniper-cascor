@@ -39,6 +39,7 @@ from cascor_constants.constants_api import (
     _PROJECT_API_SHORTFALL_REFUSAL_TOKEN,
     _PROJECT_API_START_FRESH_REQUIRED_MARKER,
 )
+from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION
 from snapshots.snapshot_load_status import SnapshotLoadResult
 from snapshots.snapshot_load_status import absent as snapshot_absent
 
@@ -5385,6 +5386,7 @@ class TrainingLifecycleManager:
                 # ``_select_best_candidates`` and ``grow_network``.
                 "multi_candidate": getattr(self.network, "multi_candidate", False),
                 "candidate_selection": getattr(self.network, "candidate_selection", "top"),
+                "candidate_weight_selection": getattr(self.network, "candidate_weight_selection", _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION),
                 "selected_candidates": getattr(self.network, "selected_candidates", 1),
                 "top_candidates": getattr(self.network, "top_candidates", 1),
                 "random_candidates": getattr(self.network, "random_candidates", 0),
@@ -5580,6 +5582,9 @@ class TrainingLifecycleManager:
             "selected_candidates",
             "top_candidates",
             "random_candidates",
+            # Which weights a trained candidate keeps; read when the next pool's tasks are built, so a change applies
+            # from the next candidate-training phase (design note 2026-12-24 §11).
+            "candidate_weight_selection",
         }
         nested_keys = {"optimizer_type", "activation_function_name"}
         lifecycle_keys = {"auto_snap_best", "auto_snap_min_epochs"}

@@ -69,6 +69,8 @@ from cascor_constants.constants import (  # _CANDIDATE_UNIT_POOL_SIZE,  # pyrigh
     _CANDIDATE_UNIT_RANDOM_VALUE_SCALE,
     _CANDIDATE_UNIT_SEQUENCE_MAX_VALUE,
     _CANDIDATE_UNIT_STATUS_FREQUENCY,
+    _CANDIDATE_UNIT_WEIGHT_SELECTION,
+    _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS,
 )
 from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_MAX_ROLL_COUNT, _PROJECT_MODEL_CANDIDATE_RANDOM_MAX_VALUE  # pyright: ignore[reportMissingImports]
 from log_config.logger.logger import Logger  # pyright: ignore[reportMissingImports]
@@ -169,6 +171,7 @@ class CandidateUnit:
         CandidateUnit__patience: int = _CANDIDATE_UNIT_PATIENCE,
         CandidateUnit__convergence_threshold: float = _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD,
         CandidateUnit__early_stopping: bool = _CANDIDATE_UNIT_EARLY_STOPPING,
+        CandidateUnit__weight_selection: str = _CANDIDATE_UNIT_WEIGHT_SELECTION,
         CandidateUnit__status_frequency: int = _CANDIDATE_UNIT_STATUS_FREQUENCY,
         CandidateUnit__random_max_value: int = _CANDIDATE_UNIT_RANDOM_MAX_VALUE,
         CandidateUnit__sequence_max_value: int = _CANDIDATE_UNIT_SEQUENCE_MAX_VALUE,
@@ -239,6 +242,12 @@ class CandidateUnit:
         self.logger.verbose("CandidateUnit: __init__: Patience: %s", self.patience)
         self.convergence_threshold = CandidateUnit__convergence_threshold
         self.logger.verbose(f"CandidateUnit: __init__: Convergence threshold: {self.convergence_threshold}")
+        # Which weights training returns: "best" (the epoch of highest |correlation|, the default) or "last" (as training left them).
+        weight_selection = CandidateUnit__weight_selection if CandidateUnit__weight_selection is not None else _CANDIDATE_UNIT_WEIGHT_SELECTION
+        if weight_selection not in _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS:
+            raise ValueError(f"CandidateUnit__weight_selection must be one of {_CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS}, got {weight_selection!r}")
+        self.weight_selection = weight_selection
+        self.logger.verbose("CandidateUnit: __init__: Weight selection: %s", self.weight_selection)
 
         # Initialize candidate unit attributes with random weights and bias
         self.weights = torch.randn(self.input_size) * self.random_value_scale
@@ -592,6 +601,13 @@ class CandidateUnit:
         actual_epochs_completed = 0
         self.logger.debug("CandidateUnit: train: Early stopping enabled: %s, Patience: %s", self.early_stopping, self.patience)
 
+        # candidate_weight_selection == "best" (the default): keep a copy of the weights whose measured |correlation| is the
+        # highest so far. "last" keeps nothing and does no extra work, so its arithmetic is exactly the behavior before the
+        # setting existed, and it reproduces earlier results.
+        keep_best = getattr(self, "weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION) == "best"
+        best_abs_correlation = -1.0  # below any |correlation|, so the first measured epoch is always kept
+        kept_weights, kept_bias = None, None
+
         # Log constant metadata once before the loop (CR-062: hoist invariant values)
         _log_debug = self.logger.isEnabledFor(level=Logger.DEBUG)
         _log_trace = self.logger.isEnabledFor(level=Logger.TRACE)
@@ -612,6 +628,11 @@ class CandidateUnit:
             self.logger.info("CandidateUnit: train: Correlation result: UUID: %s, epoch: %d, correlation: %s", self.uuid, epoch + 1, candidate_training_result.correlation)
             if _log_debug:
                 self.logger.debug("CandidateUnit: train: Correlation detail: self=%s, result=%s, all=%s", self.correlation, candidate_training_result.correlation, candidate_training_result.all_correlations)
+
+            # The correlation was measured on the weights before this epoch's update: those are the ones to keep.
+            if keep_best and abs(float(candidate_training_result.correlation)) > best_abs_correlation:
+                best_abs_correlation = abs(float(candidate_training_result.correlation))
+                kept_weights, kept_bias = self.weights.clone(), self.bias.clone()
 
             # Update weights and bias based on correlation
             candidate_parameters_update = CandidateParametersUpdate(
@@ -678,6 +699,14 @@ class CandidateUnit:
         self.logger.trace("CandidateUnit: train: Calculating the final correlation after training, For Final Epoch.")
         candidate_training_result = self._get_correlations(output=output, residual_error=residual_error)
         self.logger.debug(f"CandidateUnit: train: Final correlation: after training: {candidate_training_result.correlation}, For Final Epoch.")
+
+        # "best": an earlier epoch beat the final weights (a NaN final correlation counts as beaten), so return that
+        # epoch's weights and measure them again, so the reported correlation is that of the weights returned.
+        if keep_best and kept_weights is not None and not abs(float(candidate_training_result.correlation)) >= best_abs_correlation:
+            self.logger.debug("CandidateUnit: train: Restoring best-epoch weights: |correlation| %.6f beats the final %s", best_abs_correlation, candidate_training_result.correlation)
+            self.weights, self.bias = kept_weights, kept_bias
+            output = self.forward(x)
+            candidate_training_result = self._get_correlations(output=output, residual_error=residual_error)
 
         # Save actual epochs completed (account for early stopping)
         candidate_training_result.epochs_completed = actual_epochs_completed

@@ -75,6 +75,7 @@ from cascor_constants.constants import (
     _CASCOR_CANDIDATE_LEARNING_RATE,
     _CASCOR_CANDIDATE_PATIENCE,
     _CASCOR_CANDIDATE_POOL_SIZE,
+    _CASCOR_CANDIDATE_WEIGHT_SELECTION,
     _CASCOR_CLOCKWISE,
     _CASCOR_CONVERGENCE_THRESHOLD,
     _CASCOR_CORRELATION_THRESHOLD,
@@ -306,6 +307,7 @@ _W11_TRAINING_KEY_MAP = {
     # ``activation_function_name`` on the config / TrainingParams; same value.
     "activation_function_name": "activation_function",
     "candidate_patience": "candidate_patience",
+    "candidate_weight_selection": "candidate_weight_selection",
     "early_stopping": "early_stopping",
     "max_iterations": "max_iterations",
     # C2b semantics: TrainingParams.max_epochs is the initial output-training pass budget
@@ -523,6 +525,7 @@ def main(generate_plots: bool = _CASCOR_GENERATE_PLOTS_DEFAULT):
         _SpiralProblem__candidate_learning_rate=_w11.get("candidate_learning_rate", _CASCOR_CANDIDATE_LEARNING_RATE),
         _SpiralProblem__candidate_convergence_threshold=_w11.get("candidate_convergence_threshold", _CASCOR_CANDIDATE_CONVERGENCE_THRESHOLD),
         _SpiralProblem__candidate_patience=_w11.get("candidate_patience", _CASCOR_CANDIDATE_PATIENCE),
+        _SpiralProblem__candidate_weight_selection=_w11.get("candidate_weight_selection", _CASCOR_CANDIDATE_WEIGHT_SELECTION),
         _SpiralProblem__candidate_pool_size=_w11.get("candidate_pool_size", _CASCOR_CANDIDATE_POOL_SIZE),
         _SpiralProblem__convergence_threshold=_w11.get("convergence_threshold", _CASCOR_CONVERGENCE_THRESHOLD),
         _SpiralProblem__early_stopping=_w11.get("early_stopping", True),

@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A trained candidate now keeps the weights of its best epoch, not its last: default results change**
+  (`candidate_weight_selection`, design note
+  `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` §11; the
+  Overtoad ruled the default on 2026-12-26). `CandidateUnit` returned a candidate's weights as training left them, at
+  the last epoch or where early stopping fired, even when its correlation had been higher earlier. A new metaparameter
+  chooses: `"best"`, now the default, returns the weights of the epoch at which the candidate's absolute correlation
+  was highest; `"last"` returns the old weights, bit for bit. Either way the correlation a candidate reports, and the
+  pool ranks it by, is that of the weights it returns.
+  - **A default run is no longer bit-identical to an earlier release** wherever a candidate's correlation fell before
+    training stopped. **Set `candidate_weight_selection: "last"` to get the old results back.**
+  - Settable on `POST /v1/network`, at start (`params`) and at runtime (`PATCH /v1/training/params`, WebSocket
+    `set_params`), echoed by `GET /v1/training/params`, kept in snapshots, and read from an experiment file's
+    `training.params` by the direct CLI. A change applies from the next candidate-training phase. No environment
+    variable sets it.
+  - **Remote workers are not used while the setting is anything but `"last"`, so by default none is.**
+    juniper-cascor-worker does not yet receive or honor it, and a remote candidate would keep its last weights while
+    the local ones kept their best. The server trains such a pool locally and logs a warning. A deployment that relies
+    on remote workers sets `"last"` until the worker supports it.
+  - A snapshot written before the setting restores as `"last"`, the behavior it was trained with.
+
+### Fixed
+
+- **The sequential fallback of a failed parallel candidate pool trains with the pool's candidate settings.** It rebuilt
+  a six-element task tuple and so dropped `candidate_patience` and `candidate_convergence_threshold` (a gap CASCOR-505
+  left), and those candidates stopped on the `CandidateUnit` module defaults. It now carries every setting, taken from
+  the pool's own tasks rather than from the network, so a change made during the phase cannot reach half a pool.
+
 ## [0.16.1] - 2026-12-26
 
 ### Fixed

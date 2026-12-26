@@ -77,6 +77,9 @@ from cascade_correlation.cascade_correlation_exceptions.cascade_correlation_exce
 from cascor_constants.constants import (  # TODO: Commented out for F401 compliance - may be needed for future activation function selection; _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_NN_RELU,; _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_NN_SIGMOID,; _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_NN_TANH,; _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_RELU,; _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_SIGMOID,; _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_TANH,APPROVED
     _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD,
     _CANDIDATE_UNIT_PATIENCE,
+    _CANDIDATE_UNIT_WEIGHT_SELECTION,
+    _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST,
+    _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS,
     _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_DEFAULT,
     _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTION_NAME,
     _CASCADE_CORRELATION_NETWORK_ACTIVATION_FUNCTIONS_DICT,
@@ -87,6 +90,7 @@ from cascor_constants.constants import (  # TODO: Commented out for F401 complia
     _CASCADE_CORRELATION_NETWORK_CANDIDATE_PATIENCE,
     _CASCADE_CORRELATION_NETWORK_CANDIDATE_POOL_SIZE,
     _CASCADE_CORRELATION_NETWORK_CANDIDATE_TRAINING_CONTEXT,
+    _CASCADE_CORRELATION_NETWORK_CANDIDATE_WEIGHT_SELECTION,
     _CASCADE_CORRELATION_NETWORK_CONVERGENCE_THRESHOLD,
     _CASCADE_CORRELATION_NETWORK_DISPLAY_FREQUENCY,
     _CASCADE_CORRELATION_NETWORK_EPOCH_DISPLAY_FREQUENCY,
@@ -718,6 +722,11 @@ class CascadeCorrelationNetwork:
         # self.candidate_patience = self.config.candidate_patience or _CASCADE_CORRELATION_NETWORK_CANDIDATE_PATIENCE
         self.candidate_patience = self.config.candidate_patience if hasattr(self.config, "candidate_patience") else _CASCADE_CORRELATION_NETWORK_CANDIDATE_PATIENCE
         self.candidate_convergence_threshold = self.config.candidate_convergence_threshold if hasattr(self.config, "candidate_convergence_threshold") else _CASCADE_CORRELATION_NETWORK_CANDIDATE_CONVERGENCE_THRESHOLD
+        # Which weights a trained candidate keeps: "best" (default, its epoch of highest |correlation|) or "last" (the
+        # behavior before the setting existed). Refused here, not first inside a pool worker, when it is not one of the options.
+        self.candidate_weight_selection = getattr(self.config, "candidate_weight_selection", None) or _CASCADE_CORRELATION_NETWORK_CANDIDATE_WEIGHT_SELECTION
+        if self.candidate_weight_selection not in _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS:
+            raise ConfigurationError(f"candidate_weight_selection must be one of {_CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS}, got {self.candidate_weight_selection!r}")
 
         self.candidate_epochs = self.config.candidate_epochs or _CASCADE_CORRELATION_NETWORK_CANDIDATE_EPOCHS
         self.epochs_max = self.config.epochs_max or _CASCADE_CORRELATION_NETWORK_EPOCHS_MAX
@@ -1800,6 +1809,7 @@ class CascadeCorrelationNetwork:
             CandidateUnit__patience=kwargs.get("patience", self.candidate_patience),
             CandidateUnit__early_stopping=kwargs.get("early_stopping", True),
             CandidateUnit__convergence_threshold=kwargs.get("convergence_threshold", self.candidate_convergence_threshold),
+            CandidateUnit__weight_selection=kwargs.get("weight_selection", self.candidate_weight_selection),
         )
 
     # TODO: DUPLICATE FUNCTION - This version was commented out because a more complete
@@ -2339,6 +2349,7 @@ class CascadeCorrelationNetwork:
             # CandidateUnit module defaults.
             shm_metadata["candidate_patience"] = self.candidate_patience
             shm_metadata["candidate_convergence_threshold"] = self.candidate_convergence_threshold
+            shm_metadata["candidate_weight_selection"] = self.candidate_weight_selection
             training_inputs = shm_metadata
             self.logger.debug("CascadeCorrelationNetwork: _generate_candidate_tasks: OPT-5 SharedMemory block created: %s", shm.name)
         except Exception as shm_err:
@@ -2361,6 +2372,7 @@ class CascadeCorrelationNetwork:
                 # caller still unpacks (see the length-guarded unpack in _build_candidate_inputs).
                 self.candidate_patience,
                 self.candidate_convergence_threshold,
+                self.candidate_weight_selection,  # appended, so the 8-element form still unpacks
             )
 
         # Generate candidate metadata
@@ -2469,12 +2481,25 @@ class CascadeCorrelationNetwork:
         results = []
         try:
             remote_available = self._task_distributor.remote_worker_count > 0
+            # A remote worker is not sent candidate_weight_selection and keeps its candidates' last weights, to be
+            # compared with local candidates that kept their best. Until the worker honors it, a pool that asks for
+            # anything but "last" stays local, the default "best" included (design note §11.4, W6).
+            remote_withheld = remote_available and getattr(self, "candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION) != _CANDIDATE_UNIT_WEIGHT_SELECTION_LAST
 
             if process_count <= 1 and not remote_available:
                 # Sequential: no local pool, no remote workers
                 self.logger.debug("CascadeCorrelationNetwork: _execute_candidate_training: Using sequential processing")
                 results = self._execute_sequential_training(tasks)
                 self.logger.debug("CascadeCorrelationNetwork: _execute_candidate_training: Completed sequential processing")
+            elif remote_withheld:
+                self.logger.warning(
+                    "CascadeCorrelationNetwork: _execute_candidate_training: candidate_weight_selection=%r is not honored by remote workers; training all %d candidates locally",
+                    self.candidate_weight_selection,
+                    len(tasks),
+                )
+                results = self._execute_sequential_training(tasks) if process_count <= 1 else self._execute_parallel_training(tasks, process_count)
+                if not results:
+                    raise RuntimeError("CascadeCorrelationNetwork: _execute_candidate_training: local training returned no results")
             else:
                 # Use TaskDistributor for local-first scheduling with optional remote overflow
                 # Build remote dispatch callable that captures tensors from the tasks
@@ -2519,13 +2544,21 @@ class CascadeCorrelationNetwork:
             self.logger.warning("CascadeCorrelationNetwork: _execute_candidate_training: Parallel training failed, falling back to sequential training")
             try:
                 if tasks and isinstance(tasks[0][2], dict):
+                    # The full 9-element form, from the settings this pool's tasks were built with: the 6-element
+                    # form this was dropped the candidate settings (CASCOR-505's patience and threshold, and the
+                    # weight selection), so a fallback pool trained on the CandidateUnit module defaults, and
+                    # reading ``self`` here would let a change made during this phase reach half of its pool.
+                    pool_settings = tasks[0][2]
                     legacy_inputs = (
                         candidate_input,
-                        self.candidate_epochs,
+                        pool_settings["candidate_epochs"],
                         y,
                         residual_error,
-                        self.candidate_learning_rate,
-                        self.candidate_display_frequency,
+                        pool_settings["candidate_learning_rate"],
+                        pool_settings["candidate_display_frequency"],
+                        pool_settings.get("candidate_patience", _CANDIDATE_UNIT_PATIENCE),
+                        pool_settings.get("candidate_convergence_threshold", _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD),
+                        pool_settings.get("candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION),
                     )
                     legacy_tasks = [(t[0], t[1], legacy_inputs) for t in tasks]
                     results = self._execute_sequential_training(legacy_tasks)
@@ -3547,6 +3580,7 @@ class CascadeCorrelationNetwork:
                     # CandidateUnit does not coerce None for either field.
                     CandidateUnit__patience=candidate_inputs.get("candidate_patience", _CANDIDATE_UNIT_PATIENCE),
                     CandidateUnit__convergence_threshold=candidate_inputs.get("candidate_convergence_threshold", _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD),
+                    CandidateUnit__weight_selection=candidate_inputs.get("candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION),
                 )
                 logger.debug(f"CascadeCorrelationNetwork: train_candidate_worker: Completed Instantiating CandidateUnit object: Worker ID: {worker_id}, Worker UUID: {worker_uuid}, Candidate UUID: {candidate.get_uuid()}")
             except Exception as e:
@@ -3663,8 +3697,23 @@ class CascadeCorrelationNetwork:
             # CandidateUnit module defaults, which is exactly what those workers already used.
             candidate_patience = training_inputs.get("candidate_patience", _CANDIDATE_UNIT_PATIENCE)
             candidate_convergence_threshold = training_inputs.get("candidate_convergence_threshold", _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD)
+            candidate_weight_selection = training_inputs.get("candidate_weight_selection", _CANDIDATE_UNIT_WEIGHT_SELECTION)
+        elif len(training_inputs) >= 9:
+            # The 9-element legacy tuple appends the candidate weight selection.
+            (
+                candidate_input,
+                candidate_epochs,
+                y,
+                residual_error,
+                candidate_learning_rate,
+                candidate_display_frequency,
+                candidate_patience,
+                candidate_convergence_threshold,
+                candidate_weight_selection,
+            ) = training_inputs
         elif len(training_inputs) >= 8:
             # CASCOR-505: 8-element legacy tuple carries the candidate early-stopping controls.
+            candidate_weight_selection = _CANDIDATE_UNIT_WEIGHT_SELECTION
             (
                 candidate_input,
                 candidate_epochs,
@@ -3686,6 +3735,7 @@ class CascadeCorrelationNetwork:
             ) = training_inputs
             candidate_patience = _CANDIDATE_UNIT_PATIENCE
             candidate_convergence_threshold = _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD
+            candidate_weight_selection = _CANDIDATE_UNIT_WEIGHT_SELECTION
         logger.debug("CascadeCorrelationNetwork: _build_candidate_inputs: Successfully Unpacked Training inputs: Worker ID: %s, Worker UUID: %s, Candidate UUID: %s.", worker_id, worker_uuid, candidate_uuid)
         logger.debug(f"CascadeCorrelationNetwork: _build_candidate_inputs: Unpacked Task data, Candidate data, and Training inputs: Worker ID: {worker_id}, Worker UUID: {worker_uuid}, Candidate Index: {candidate_index}, Candidate UUID: {candidate_uuid}, Training Inputs: x shape: {candidate_input.shape}, epochs: {candidate_epochs}, y shape: {y.shape}, residual_error shape: {residual_error.shape}, learning_rate: {candidate_learning_rate}, display_frequency: {candidate_display_frequency}")
         logger.verbose(f"CascadeCorrelationNetwork: _build_candidate_inputs: Training inputs: x shape: {candidate_input.shape}, epochs: {candidate_epochs}, y shape: {y.shape}, residual_error shape: {residual_error.shape}, learning_rate: {candidate_learning_rate}, display_frequency: {candidate_display_frequency}")
@@ -3714,6 +3764,7 @@ class CascadeCorrelationNetwork:
             "candidate_display_frequency": candidate_display_frequency,
             "candidate_patience": candidate_patience,  # CASCOR-505
             "candidate_convergence_threshold": candidate_convergence_threshold,  # CASCOR-505
+            "candidate_weight_selection": candidate_weight_selection,
             "activation_fn": activation_fn,
             "round_id": round_id,
             "_shm_handle": shm_handle,  # OPT-5: SharedMemory handle for deferred close (None if legacy path)

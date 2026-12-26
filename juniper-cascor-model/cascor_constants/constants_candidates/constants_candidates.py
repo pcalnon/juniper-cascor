@@ -272,6 +272,18 @@ _PROJECT_MODEL_CANDIDATE_EARLY_STOPPING = True
 
 
 #####################################################################################################################################################################################################
+# Define constants for which weights a trained candidate unit keeps (candidate_weight_selection):
+#   "best" -- the weights of the epoch at which the candidate's absolute correlation was highest (the default, ruled 2026-12-26)
+#   "last" -- the weights as training left them (the last epoch, or where early stopping fired): the behavior before the
+#             setting existed, bit for bit, and the value that reproduces earlier results
+# Either way the correlation a candidate reports is that of the weights it returns
+# (notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md §11).
+_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_OPTIONS = ("last", "best")
+_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION = "best"
+_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST = "last"
+
+
+#####################################################################################################################################################################################################
 # Define constants for the Cascade Correlation Network training parameters, Patience -- length of time to wait for improvement before stopping training for candidate units
 # The patience is in number of epochs, so a patience of 10 means that if there is no improvement in the error for 10 consecutive epochs, the training will stop.
 # NOTE: This value is meaningless if it is greater than or equal to the number of Candidate Training Epochs.

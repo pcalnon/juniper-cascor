@@ -49,6 +49,7 @@ from cascor_constants.constants import (  # _CASCADE_CORRELATION_NETWORK_ACTIVAT
     _CASCADE_CORRELATION_NETWORK_CANDIDATE_PATIENCE,
     _CASCADE_CORRELATION_NETWORK_CANDIDATE_POOL_SIZE,
     _CASCADE_CORRELATION_NETWORK_CANDIDATE_TRAINING_CONTEXT,
+    _CASCADE_CORRELATION_NETWORK_CANDIDATE_WEIGHT_SELECTION,
     _CASCADE_CORRELATION_NETWORK_CONVERGENCE_THRESHOLD,
     _CASCADE_CORRELATION_NETWORK_DISPLAY_FREQUENCY,
     _CASCADE_CORRELATION_NETWORK_EPOCH_DISPLAY_FREQUENCY,
@@ -152,6 +153,7 @@ class CascadeCorrelationConfig:
         convergence_threshold: float = _CASCADE_CORRELATION_NETWORK_CONVERGENCE_THRESHOLD,
         candidate_convergence_threshold: float = _CASCADE_CORRELATION_NETWORK_CANDIDATE_CONVERGENCE_THRESHOLD,
         candidate_patience: int = _CASCADE_CORRELATION_NETWORK_CANDIDATE_PATIENCE,
+        candidate_weight_selection: str = _CASCADE_CORRELATION_NETWORK_CANDIDATE_WEIGHT_SELECTION,
         # Thresholds
         correlation_threshold: float = _CASCADE_CORRELATION_NETWORK_NODE_CORRELATION_THRESHOLD,
         # Display and visualization
@@ -241,6 +243,7 @@ class CascadeCorrelationConfig:
         self.convergence_threshold = convergence_threshold
         self.candidate_convergence_threshold = candidate_convergence_threshold
         self.candidate_patience = candidate_patience
+        self.candidate_weight_selection = candidate_weight_selection
 
         # Thresholds
         self.correlation_threshold = correlation_threshold

@@ -147,6 +147,37 @@ class TestUpdateTrainingParams:
         )
         assert response.status_code == 422
 
+    def test_update_candidate_weight_selection_applies_and_echoes(self, test_client_with_network):
+        """PATCH sets the network attribute the next candidate pool reads, and GET echoes it."""
+        assert test_client_with_network.get("/v1/training/params").json()["data"]["candidate_weight_selection"] == "best"  # the default
+        response = test_client_with_network.patch("/v1/training/params", json={"candidate_weight_selection": "last"})
+        assert response.status_code == 200
+        assert test_client_with_network.app.state.lifecycle.network.candidate_weight_selection == "last"
+        assert test_client_with_network.get("/v1/training/params").json()["data"]["candidate_weight_selection"] == "last"
+
+    def test_update_candidate_weight_selection_rejects_unknown_value(self, test_client_with_network):
+        response = test_client_with_network.patch("/v1/training/params", json={"candidate_weight_selection": "peak"})
+        assert response.status_code == 422
+        assert test_client_with_network.app.state.lifecycle.network.candidate_weight_selection == "best"
+
+    def test_create_network_takes_candidate_weight_selection(self, test_client):
+        assert test_client.post("/v1/network", json={"input_size": 2, "output_size": 2, "candidate_weight_selection": "last"}).status_code in (200, 201)
+        assert test_client.app.state.lifecycle.network.candidate_weight_selection == "last"
+        assert test_client.post("/v1/network", json={"input_size": 2, "output_size": 2, "candidate_weight_selection": "peak"}).status_code == 422
+
+    def test_candidate_weight_selection_values_match_the_constants(self):
+        """The REST models repeat the options as a Literal; they must be the unit's options, with the unit's default."""
+        import typing
+
+        from api.models.network import NetworkCreateRequest
+        from cascor_constants.constants import _CANDIDATE_UNIT_WEIGHT_SELECTION, _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS
+
+        for model in (TrainingParams, TrainingParamUpdateRequest, NetworkCreateRequest):
+            literal = [a for a in typing.get_args(model.model_fields["candidate_weight_selection"].annotation) if a is not type(None)]
+            values = typing.get_args(literal[0]) if literal and typing.get_args(literal[0]) else typing.get_args(model.model_fields["candidate_weight_selection"].annotation)
+            assert tuple(values) == _CANDIDATE_UNIT_WEIGHT_SELECTION_OPTIONS, model.__name__
+        assert NetworkCreateRequest().candidate_weight_selection == _CANDIDATE_UNIT_WEIGHT_SELECTION
+
     # CAS-002 (Phase 6E Sprint A-1): output_epochs is a per-output-training-phase
     # epoch budget, distinct from the global ``epochs_max``. The network already
     # exposes ``self.output_epochs``; this PR surfaces it on the param-update
