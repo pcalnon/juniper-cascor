@@ -150,7 +150,7 @@ export CASCOR_LOG_LEVEL=TRACE
 | `_DEFAULT_EPOCHS_MAX` | `1000` | Maximum training epochs |
 | `_DEFAULT_OUTPUT_EPOCHS` | `100` | Epochs per output training phase |
 | `_PROJECT_MODEL_INIT_OUTPUT_WEIGHTS` | `"zero"` | Output-weight init mode for rows added during hidden-unit growth (`"zero"` or `"random"`) |
-| `_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION` | `"best"` | Weights a trained candidate keeps (`"best"` or `"last"`; `constants_candidates.py`, with `_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_OPTIONS`). It flows through `constants.py` to `CascadeCorrelationConfig.candidate_weight_selection` and `CandidateUnit__weight_selection`; the REST models take their default from it |
+| `_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION` | `"best"` | Weights a trained candidate keeps (`"best"` or `"last"`; `constants_candidates.py`, with `_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_OPTIONS`). It flows through `constants.py` to `CascadeCorrelationConfig.candidate_weight_selection`, and the REST models take their default from it. `CandidateUnit__weight_selection` defaults instead to `_PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST`, so a unit built without the argument, as juniper-cascor-worker 0.7.0 builds them, keeps its last weights; the network passes its own value to every unit |
 | `_DEFAULT_TARGET_ACCURACY` | `0.95` | Stop training at this accuracy |
 | `_DEFAULT_PATIENCE` | `10` | Early stopping patience |
 

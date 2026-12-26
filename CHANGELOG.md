@@ -23,10 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `set_params`), echoed by `GET /v1/training/params`, kept in snapshots, and read from an experiment file's
     `training.params` by the direct CLI. A change applies from the next candidate-training phase. No environment
     variable sets it.
-  - **Remote workers are not used while the setting is anything but `"last"`, so by default none is.**
-    juniper-cascor-worker does not yet receive or honor it, and a remote candidate would keep its last weights while
-    the local ones kept their best. The server trains such a pool locally and logs a warning. A deployment that relies
-    on remote workers sets `"last"` until the worker supports it.
+  - **Remote workers carry the setting** (§11.6, the Overtoad's ruling of 2026-12-26). The server sends it in each
+    task's `training_params`; a worker lists the values it applies when it registers, and a pool goes remote only
+    when every registered worker lists the pool's value. Each result reports the rule its worker applied, and a result
+    kept by another rule is dropped and its candidate retrained locally, so a pool's candidates are never compared
+    across rules. **A `"best"` pool therefore trains locally, with a warning, while any connected worker predates
+    the setting** (juniper-cascor-worker 0.7.0 or earlier, or any worker on juniper-cascor-model 0.1.x); a `"last"`
+    pool uses every worker, and its remote results are bit-identical to before.
+  - **`CandidateUnit`'s own default is `"last"`**; the setting's default, `"best"`, is the network's, which passes it
+    to every unit it builds, so no network trains differently. A unit built without the argument, as
+    juniper-cascor-worker 0.7.0 builds its units, keeps its last weights whichever juniper-cascor-model it runs.
   - A snapshot written before the setting restores as `"last"`, the behavior it was trained with.
 
 ### Fixed

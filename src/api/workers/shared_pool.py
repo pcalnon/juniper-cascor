@@ -28,6 +28,7 @@ from juniper_service_core.websocket import attach_worker_pool
 from juniper_service_core.workers import ParsedResult, PendingTask, WorkerCoordinator, WorkerRegistry
 
 from api.workers.protocol import BinaryFrame, WorkerProtocol
+from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST
 
 logger = logging.getLogger("juniper_cascor.api.workers.shared_pool")
 
@@ -56,6 +57,10 @@ class TaskResult:
     # SharedPoolCoordinator.collect_results. The cascade (_dispatch_to_remote_workers) drops a result
     # whose round is not the current one, so a late result cannot leak into a later round.
     round_id: str | None = None
+    # The candidate_weight_selection the worker applied, as it reports it. A worker that predates the setting reports
+    # none and keeps its candidates' last weights. The cascade refuses a result whose rule is not its pool's (design
+    # note 2026-12-24 §11.6, W10).
+    candidate_weight_selection: str = _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST
 
 
 class CascorWorkerTaskProtocol:
@@ -142,6 +147,7 @@ class CascorWorkerTaskProtocol:
             best_corr_idx=msg.get("best_corr_idx", -1),
             tensors=tensors,
             error_message=msg.get("error_message"),
+            candidate_weight_selection=msg.get("candidate_weight_selection", _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST),
         )
         return ParsedResult(success=msg["success"], result=result, score=msg["correlation"], duration=msg.get("training_duration", 0.0))
 

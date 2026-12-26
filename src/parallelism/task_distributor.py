@@ -51,6 +51,12 @@ class TaskDistributor:
             return self._coordinator._registry.available_worker_count
         return 0
 
+    def remote_worker_capabilities(self) -> list[dict[str, Any]]:
+        """The capabilities each registered remote worker advertised when it registered, busy or idle."""
+        if self._coordinator is not None:
+            return [worker.capabilities for worker in self._coordinator._registry.get_all_workers()]
+        return []
+
     def distribute_and_collect(
         self,
         tasks: list,

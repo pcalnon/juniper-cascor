@@ -9,11 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`CandidateUnit` keeps each candidate's best epoch by default: results change** (`CandidateUnit__weight_selection`,
-  from juniper-cascor's design note `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md`
-  §11). `"best"`, the default, returns the weights of the epoch at which the candidate's absolute correlation was
-  highest; `"last"` returns the weights as training left them, bit for bit as before, and reproduces earlier results.
-  The reported correlation is that of the weights returned. Any other value raises `ValueError`.
+- **`CandidateUnit` can keep each candidate's best epoch** (`CandidateUnit__weight_selection`, from juniper-cascor's
+  design note `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md`
+  §11 and §11.6). `"best"` returns the weights of the epoch at which the candidate's absolute correlation was highest;
+  `"last"` returns the weights as training left them, bit for bit as before. The reported correlation is that of the
+  weights returned. Any other value raises `ValueError`.
+  - **The unit's default is `"last"`, so a caller that does not pass the argument gets the results it got before.**
+    juniper-cascor-worker 0.7.0 builds its units without it and accepts any juniper-cascor-model `>=0.1.1`, so a
+    default of `"best"` here would change that worker's results under every server. juniper-cascor's network passes
+    its own default, `"best"`, explicitly.
 - **The drift gate runs both ways** (juniper-ml logging requirement LR-70). `tests/test_drift.py` already failed when
   a package module differed from `src/` or had no `src/` counterpart; it now also fails when a module in an extracted
   directory exists in `src/` alone, which would otherwise ship nowhere (the way cascor#814's fixes did).
