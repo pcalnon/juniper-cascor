@@ -189,6 +189,7 @@ class TrainingParams(BaseModel):
     selected_candidates: Optional[int] = Field(None, ge=1, le=256, description="Total candidates promoted per growth iteration (S in the C2.1 invariant triple)")
     top_candidates: Optional[int] = Field(None, ge=0, le=256, description="Top-correlation slice of the promoted set (T)")
     random_candidates: Optional[int] = Field(None, ge=0, le=256, description="Random slice of the promoted set (R)")
+    candidate_weight_selection: Optional[Literal["last", "best"]] = Field(None, description="Which weights a trained candidate keeps: 'best' (its epoch of highest correlation, the default) or 'last' (as training left them, the behavior before this setting); applies from the next candidate-training phase")
 
 
 class TrainingStartRequest(BaseModel):
@@ -357,3 +358,4 @@ class TrainingParamUpdateRequest(BaseModel):
     selected_candidates: Optional[int] = Field(None, ge=1, le=256, description="Total candidates promoted per growth iteration (S in the C2.1 invariant triple); must be in [1, candidate_pool_size]")
     top_candidates: Optional[int] = Field(None, ge=0, le=256, description="Top-correlation slice of the promoted set (T in the C2.1 invariant triple)")
     random_candidates: Optional[int] = Field(None, ge=0, le=256, description="Random slice of the promoted set (R in the C2.1 invariant triple)")
+    candidate_weight_selection: Optional[Literal["last", "best"]] = Field(None, description="Which weights a trained candidate keeps: 'best' (its epoch of highest correlation, the default) or 'last' (as training left them, the behavior before this setting); applies from the next candidate-training phase")

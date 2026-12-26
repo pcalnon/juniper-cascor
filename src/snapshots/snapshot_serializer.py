@@ -89,6 +89,7 @@ import torch
 # Add parent directories for imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION, _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST, _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_OPTIONS
 from cascor_constants.constants_hdf5.constants_hdf5 import _HDF5_FORMAT_NAME_CURRENT, _HDF5_FORMAT_NAME_LEGACY
 from log_config.logger.logger import Logger
 from utils.activation import ActivationWithDerivative
@@ -432,6 +433,7 @@ class CascadeHDF5Serializer:
         config_group.attrs["convergence_threshold"] = getattr(network, "convergence_threshold", 0.0)
         config_group.attrs["candidate_convergence_threshold"] = getattr(network, "candidate_convergence_threshold", 0.0)
         write_str_attr(config_group, "init_output_weights", getattr(network, "init_output_weights", "zero"))
+        write_str_attr(config_group, "candidate_weight_selection", getattr(network, "candidate_weight_selection", _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION))
 
         self.logger.debug("CascadeHDF5Serializer: Saved configuration")
 
@@ -1162,6 +1164,15 @@ class CascadeHDF5Serializer:
         if "init_output_weights" in config_group.attrs:
             value = read_str_attr(config_group, "init_output_weights", getattr(network, "init_output_weights", "zero"))
             network.init_output_weights = value
+
+        # ``candidate_weight_selection``: a snapshot written before the setting existed was trained with "last", the
+        # only behavior there was, so it restores as "last", not as today's default "best": a resumed run keeps
+        # training the way it started.
+        value = read_str_attr(config_group, "candidate_weight_selection", _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST) if "candidate_weight_selection" in config_group.attrs else _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST
+        if value not in _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_OPTIONS:
+            self.logger.warning("CascadeHDF5Serializer: unknown candidate_weight_selection %r in snapshot; restoring %r", value, _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION)
+            value = _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION
+        network.candidate_weight_selection = value
 
         self.logger.debug("CascadeHDF5Serializer: Loaded runtime-tunable params from config group")
 

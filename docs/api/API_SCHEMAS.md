@@ -613,6 +613,7 @@ keeps the socket open:
 | `candidate_pool_size`     | `int`             | `16`         | Candidates per training round                                                 |
 | `candidate_epochs`        | `int`             | `100`        | Epochs per candidate                                                          |
 | `init_output_weights`     | `str`             | `"zero"`     | Output-weight init mode for newly added hidden units (`"zero"` or `"random"`) |
+| `candidate_weight_selection` | `str`          | `"best"`     | Weights a trained candidate keeps: `"best"` (its epoch of highest correlation) or `"last"` (as training left them, the earlier behavior). The reported correlation is that of the weights kept. |
 | `output_epochs`           | `int`             | `100`        | Epochs for output layer training                                              |
 | `epochs_max`              | `int`             | `1000`       | Legacy no-op: stored on the network but never read by the training loop (C2b/Q1 — the API reports a value derived from the granular limits) |
 | `max_iterations`          | `int`             | `1000`       | Maximum cascade growth iterations                                             |

@@ -86,6 +86,7 @@ CascadeCorrelationNetwork(
 | `candidate_pool_size`     | `int`                      | `16`    | Number of candidates per round    |
 | `candidate_epochs`        | `int`                      | `100`   | Epochs to train each candidate    |
 | `init_output_weights`     | `str`                      | `"zero"`| New hidden-unit output weight init mode (`"zero"` or `"random"`) |
+| `candidate_weight_selection` | `str`                   | `"best"`| Weights a trained candidate keeps: `"best"` (its epoch of highest correlation) or `"last"` (as training left them; the behavior before this setting, which reproduces earlier results) |
 | `max_hidden_units`        | `int`                      | `50`    | Maximum network growth            |
 | `correlation_threshold`   | `float`                    | `0.001` | Minimum correlation for selection |
 | `patience`                | `int`                      | `10`    | Early stopping patience           |

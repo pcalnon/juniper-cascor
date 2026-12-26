@@ -25,6 +25,11 @@ undetectable-by-inspection failure visible.
 Back-compat is pinned deliberately: a 6-element ``training_inputs`` tuple (the
 shape every pre-fix caller and several existing fixtures build) must still
 unpack and must still yield the module defaults.
+
+``candidate_weight_selection`` (design note 2026-12-24 §11) travels the same chain
+as a ninth, appended element, and is pinned here the same way, together with the
+sequential fallback (which once rebuilt a 6-element tuple and dropped all three)
+and the gate that keeps a non-default pool off remote workers.
 """
 
 from unittest.mock import MagicMock, patch
@@ -35,7 +40,7 @@ import torch
 import cascade_correlation.cascade_correlation as cc_mod
 from cascade_correlation.cascade_correlation import CascadeCorrelationNetwork
 from cascade_correlation.cascade_correlation_config.cascade_correlation_config import CascadeCorrelationConfig
-from cascor_constants.constants import _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD, _CANDIDATE_UNIT_PATIENCE
+from cascor_constants.constants import _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD, _CANDIDATE_UNIT_PATIENCE, _CANDIDATE_UNIT_WEIGHT_SELECTION
 
 pytestmark = pytest.mark.unit
 
@@ -44,6 +49,8 @@ pytestmark = pytest.mark.unit
 # a default coincidentally matching the configured value.
 _PATIENCE = 7
 _CONVERGENCE = 0.25
+_SELECTION = "last"  # the non-default value ("best" is the default)
+assert _SELECTION != _CANDIDATE_UNIT_WEIGHT_SELECTION
 
 
 def _candidate_data(input_size=2):
@@ -64,10 +71,12 @@ def _tensors(rows=10, cols=2):
     return torch.randn(rows, cols), torch.randn(rows, cols), torch.randn(rows, cols)
 
 
-def _legacy_tuple(x, y, residual, *, with_controls):
-    """Build a training_inputs tuple in either the 8- or the pre-fix 6-element shape."""
+def _legacy_tuple(x, y, residual, *, with_controls, with_selection=False):
+    """Build a training_inputs tuple in the 9-, 8- or pre-fix 6-element shape."""
     base = (x, 3, y, residual, 0.01, 10)
-    return base + (_PATIENCE, _CONVERGENCE) if with_controls else base
+    if not with_controls:
+        return base
+    return base + (_PATIENCE, _CONVERGENCE) + ((_SELECTION,) if with_selection else ())
 
 
 class TestGenerateCandidateTasksCarriesControls:
@@ -80,6 +89,7 @@ class TestGenerateCandidateTasksCarriesControls:
             max_hidden_units=3,
             candidate_patience=_PATIENCE,
             candidate_convergence_threshold=_CONVERGENCE,
+            candidate_weight_selection=_SELECTION,
         )
         return CascadeCorrelationNetwork(config=config)
 
@@ -97,6 +107,7 @@ class TestGenerateCandidateTasksCarriesControls:
         assert isinstance(training_inputs, dict)
         assert training_inputs["candidate_patience"] == _PATIENCE
         assert training_inputs["candidate_convergence_threshold"] == _CONVERGENCE
+        assert training_inputs["candidate_weight_selection"] == _SELECTION
 
     def test_legacy_tuple_fallback_carries_both_controls(self):
         """SharedMemory-creation failure falls back to a tuple that still carries them."""
@@ -110,11 +121,12 @@ class TestGenerateCandidateTasksCarriesControls:
         training_inputs = tasks[0][2]
         assert isinstance(training_inputs, tuple)
         # Appended, not inserted — the first six positions keep their meaning.
-        assert len(training_inputs) == 8
+        assert len(training_inputs) == 9
         assert training_inputs[1] == net.candidate_epochs
         assert training_inputs[4] == net.candidate_learning_rate
         assert training_inputs[6] == _PATIENCE
         assert training_inputs[7] == _CONVERGENCE
+        assert training_inputs[8] == _SELECTION
 
 
 class TestBuildCandidateInputsSurfacesControls:
@@ -134,6 +146,24 @@ class TestBuildCandidateInputsSurfacesControls:
         assert result["candidate_display_frequency"] == 10
         assert torch.equal(result["candidate_input"], x)
 
+    def test_legacy_nine_tuple_surfaces_weight_selection(self):
+        x, y, residual = _tensors()
+        task = (0, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True))
+
+        result = CascadeCorrelationNetwork._build_candidate_inputs(task_data_input=task, worker_uuid="w", worker_id=1)
+
+        assert result["candidate_weight_selection"] == _SELECTION
+        assert result["candidate_patience"] == _PATIENCE
+        assert result["candidate_convergence_threshold"] == _CONVERGENCE
+
+    def test_legacy_eight_tuple_keeps_the_default_weight_selection(self):
+        x, y, residual = _tensors()
+        task = (0, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True))
+
+        result = CascadeCorrelationNetwork._build_candidate_inputs(task_data_input=task, worker_uuid="w", worker_id=1)
+
+        assert result["candidate_weight_selection"] == _CANDIDATE_UNIT_WEIGHT_SELECTION
+
     def test_legacy_six_tuple_falls_back_to_module_defaults(self):
         """Back-compat: a pre-fix 6-tuple still unpacks, with the defaults it always had."""
         x, y, residual = _tensors()
@@ -143,6 +173,7 @@ class TestBuildCandidateInputsSurfacesControls:
 
         assert result["candidate_patience"] == _CANDIDATE_UNIT_PATIENCE
         assert result["candidate_convergence_threshold"] == _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD
+        assert result["candidate_weight_selection"] == _CANDIDATE_UNIT_WEIGHT_SELECTION
 
     def _dict_payload_result(self, payload):
         x, y, residual = _tensors()
@@ -159,10 +190,12 @@ class TestBuildCandidateInputsSurfacesControls:
                 "candidate_display_frequency": 10,
                 "candidate_patience": _PATIENCE,
                 "candidate_convergence_threshold": _CONVERGENCE,
+                "candidate_weight_selection": _SELECTION,
             }
         )
         assert result["candidate_patience"] == _PATIENCE
         assert result["candidate_convergence_threshold"] == _CONVERGENCE
+        assert result["candidate_weight_selection"] == _SELECTION
 
     def test_shm_dict_payload_without_controls_falls_back(self):
         """Back-compat: a metadata dict built before this fix keeps the module defaults."""
@@ -176,6 +209,7 @@ class TestBuildCandidateInputsSurfacesControls:
         )
         assert result["candidate_patience"] == _CANDIDATE_UNIT_PATIENCE
         assert result["candidate_convergence_threshold"] == _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD
+        assert result["candidate_weight_selection"] == _CANDIDATE_UNIT_WEIGHT_SELECTION
 
 
 class TestWorkerConstructsUnitWithControls:
@@ -220,6 +254,7 @@ class TestNetworkToConstructedUnitRoundTrip:
             max_hidden_units=3,
             candidate_patience=_PATIENCE,
             candidate_convergence_threshold=_CONVERGENCE,
+            candidate_weight_selection=_SELECTION,
         )
         net = CascadeCorrelationNetwork(config=config)
         assert net.candidate_patience == _PATIENCE, "fixture precondition: config value reached the network"
@@ -243,3 +278,46 @@ class TestNetworkToConstructedUnitRoundTrip:
         assert result.candidate is not None
         assert result.candidate.patience == _PATIENCE
         assert result.candidate.convergence_threshold == _CONVERGENCE
+        assert result.candidate.weight_selection == _SELECTION
+
+
+class TestSequentialFallbackAndRemoteGate:
+    """The two ``_execute_candidate_training`` paths that bypass the task payload's own unpacking."""
+
+    def _network(self):
+        config = CascadeCorrelationConfig.create_simple_config(input_size=2, output_size=2, max_hidden_units=3, candidate_patience=_PATIENCE, candidate_convergence_threshold=_CONVERGENCE, candidate_weight_selection=_SELECTION)
+        return CascadeCorrelationNetwork(config=config)
+
+    def _shm_tasks(self, net, x, y, residual):
+        block = MagicMock()
+        block.get_metadata.return_value = {"shm_name": "fake"}
+        with patch.object(cc_mod, "SharedTrainingMemory", return_value=block):
+            return net._generate_candidate_tasks(x, y, residual)
+
+    def test_sequential_fallback_carries_the_pools_settings(self):
+        """A failed parallel pool retrains sequentially with the settings its tasks were built with, not module defaults."""
+        net = self._network()
+        x, y, residual = _tensors()
+        tasks = self._shm_tasks(net, x, y, residual)
+        net.candidate_weight_selection = _CANDIDATE_UNIT_WEIGHT_SELECTION  # a change made during the phase must not reach the fallback
+        net._task_distributor = MagicMock(remote_worker_count=0)
+        net._task_distributor.distribute_and_collect.side_effect = RuntimeError("pool boom")
+        with patch.object(cc_mod.SharedTrainingMemory, "reconstruct_tensors", return_value=([x, y, residual], MagicMock())), patch.object(net, "_execute_sequential_training", return_value=["ok"]) as sequential:
+            assert net._execute_candidate_training(tasks, 2, candidate_input=x, y=y, residual_error=residual) == ["ok"]
+        legacy = sequential.call_args.args[0][0][2]
+        assert legacy[6:] == (_PATIENCE, _CONVERGENCE, _SELECTION)
+
+    @pytest.mark.parametrize("selection, remote_used", [("best", False), ("last", True)])
+    def test_only_a_last_pool_is_sent_to_remote_workers(self, selection, remote_used):
+        """Remote workers keep their candidates' last weights, so any other pool, the default "best" included, trains locally."""
+        net = self._network()
+        net.candidate_weight_selection = selection
+        x, y, residual = _tensors()
+        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True)) for i in range(3)]
+        net._task_distributor = MagicMock(remote_worker_count=2)
+        net._task_distributor.distribute_and_collect.return_value = ["remote-path"]
+        with patch.object(net, "_execute_parallel_training", return_value=["local"]) as parallel:
+            results = net._execute_candidate_training(tasks, 2, candidate_input=x, y=y, residual_error=residual)
+        assert net._task_distributor.distribute_and_collect.called is remote_used
+        assert results == (["remote-path"] if remote_used else ["local"])
+        assert parallel.called is not remote_used

@@ -407,3 +407,94 @@ class TestCandidateTrainingResult:
 
         assert result.success is False
         assert result.error_message == "Test error"
+
+
+class TestCandidateWeightSelection:
+    """``CandidateUnit__weight_selection``: which of the visited weights training returns (design note 2026-12-24 §11)."""
+
+    _EPOCHS_UP = 3
+
+    @staticmethod
+    def _data():
+        generator = torch.Generator().manual_seed(5)
+        return torch.randn(40, 3, generator=generator), torch.randn(40, 1, generator=generator)
+
+    @staticmethod
+    def _unit(**kwargs):
+        from candidate_unit.candidate_unit import CandidateUnit
+
+        return CandidateUnit(CandidateUnit__input_size=3, CandidateUnit__output_size=1, CandidateUnit__random_seed=17, CandidateUnit__early_stopping=False, **kwargs)
+
+    def _train(self, unit, epochs):
+        x, residual = self._data()
+        return unit.train_detailed(x=x, epochs=epochs, residual_error=residual, learning_rate=0.5, display_frequency=10_000)
+
+    def _up_then_down(self, unit, up):
+        """Make the unit's updates ascend for ``up`` epochs and then reverse every later update, so it climbs and falls."""
+        original, calls = unit._update_weights_and_bias, {"n": 0}
+
+        def update(candidate_parameters_update=None):
+            calls["n"] += 1
+            before_w, before_b = unit.weights.clone(), unit.bias.clone()
+            out = original(candidate_parameters_update=candidate_parameters_update)
+            if calls["n"] > up:
+                unit.weights, unit.bias = before_w - (unit.weights - before_w), before_b - (unit.bias - before_b)
+            return out
+
+        unit._update_weights_and_bias = update
+        return calls
+
+    @pytest.mark.unit
+    def test_last_returns_the_weights_of_the_final_update(self):
+        """ "last" is the behavior from before the setting: the weights the final update left, measured once more."""
+        unit = self._unit(CandidateUnit__weight_selection="last")
+        self._up_then_down(unit, self._EPOCHS_UP)  # it climbs and falls, so its best epoch is not its last
+        reversing, seen = unit._update_weights_and_bias, {}
+
+        def update(candidate_parameters_update=None):
+            out = reversing(candidate_parameters_update=candidate_parameters_update)
+            seen["weights"], seen["bias"] = unit.weights.clone(), unit.bias.clone()
+            return out
+
+        unit._update_weights_and_bias = update
+        result = self._train(unit, 12)
+        assert torch.equal(unit.weights, seen["weights"]) and torch.equal(unit.bias, seen["bias"])
+        x, residual = self._data()
+        assert result.correlation == unit._get_correlations(output=unit.forward(x), residual_error=residual).correlation
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("kwargs", [{}, {"CandidateUnit__weight_selection": "best"}], ids=["default", "best"])
+    def test_best_returns_the_weights_of_the_highest_epoch_not_the_last(self, kwargs):
+        start, climbed = self._train(self._unit(), 0), self._unit()
+        climbed_result = self._train(climbed, self._EPOCHS_UP)
+        assert abs(climbed_result.correlation) > abs(start.correlation) + 0.01, "precondition: three uphill epochs climbed"
+
+        last = self._unit(CandidateUnit__weight_selection="last")
+        self._up_then_down(last, self._EPOCHS_UP)
+        last_result = self._train(last, 12)
+        assert abs(last_result.correlation) < abs(climbed_result.correlation) - 0.01, "precondition: nine downhill epochs fell"
+
+        best = self._unit(**kwargs)
+        assert best.weight_selection == "best"
+        calls = self._up_then_down(best, self._EPOCHS_UP)
+        best_result = self._train(best, 12)
+        assert calls["n"] == 12  # every epoch ran: the selector does not stop training
+        assert torch.equal(best.weights, climbed.weights) and torch.equal(best.bias, climbed.bias)
+        assert best_result.correlation == climbed_result.correlation  # reported for the weights returned
+        assert best.correlation == float(climbed_result.correlation)
+
+    @pytest.mark.unit
+    def test_best_returns_the_initial_weights_when_every_update_falls(self):
+        initial = self._unit()
+        start = self._train(initial, 0)
+        best = self._unit(CandidateUnit__weight_selection="best")
+        self._up_then_down(best, 0)
+        result = self._train(best, 9)
+        assert torch.equal(best.weights, initial.weights) and torch.equal(best.bias, initial.bias)
+        assert result.correlation == start.correlation
+        assert result.epochs_completed == 9
+
+    @pytest.mark.unit
+    def test_an_unknown_value_is_refused(self):
+        with pytest.raises(ValueError, match="weight_selection"):
+            self._unit(CandidateUnit__weight_selection="peak")

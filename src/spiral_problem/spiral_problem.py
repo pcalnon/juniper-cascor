@@ -69,6 +69,7 @@ from cascor_constants.constants import (  # _PROJECT_MODEL_AUTHKEY,; _PROJECT_MO
     _SPIRAL_PROBLEM_CANDIDATE_LEARNING_RATE,
     _SPIRAL_PROBLEM_CANDIDATE_PATIENCE,
     _SPIRAL_PROBLEM_CANDIDATE_POOL_SIZE,
+    _SPIRAL_PROBLEM_CANDIDATE_WEIGHT_SELECTION,
     _SPIRAL_PROBLEM_CLOCKWISE,
     _SPIRAL_PROBLEM_CONVERGENCE_THRESHOLD,
     _SPIRAL_PROBLEM_CORRELATION_THRESHOLD,
@@ -161,6 +162,7 @@ class SpiralProblem(object):
         _SpiralProblem__candidate_convergence_threshold: float = _SPIRAL_PROBLEM_CANDIDATE_CONVERGENCE_THRESHOLD,
         _SpiralProblem__candidate_patience: int = _SPIRAL_PROBLEM_CANDIDATE_PATIENCE,
         _SpiralProblem__candidate_pool_size: int = _SPIRAL_PROBLEM_CANDIDATE_POOL_SIZE,
+        _SpiralProblem__candidate_weight_selection: str = _SPIRAL_PROBLEM_CANDIDATE_WEIGHT_SELECTION,
         _SpiralProblem__clockwise: bool = _SPIRAL_PROBLEM_CLOCKWISE,  # True for clockwise spirals, False for counter-clockwise
         _SpiralProblem__correlation_threshold: float = _SPIRAL_PROBLEM_CORRELATION_THRESHOLD,
         _SpiralProblem__epoch_display_frequency: int = _SPIRAL_PROBLEM_EPOCH_DISPLAY_FREQUENCY,
@@ -369,6 +371,8 @@ class SpiralProblem(object):
         self.logger.verbose(f"SpiralProblem: __init__: Candidate convergence threshold: {self.candidate_convergence_threshold}")
         self.candidate_patience = _SpiralProblem__candidate_patience
         self.logger.verbose(f"SpiralProblem: __init__: Candidate patience: {self.candidate_patience}")
+        self.candidate_weight_selection = _SpiralProblem__candidate_weight_selection
+        self.logger.verbose(f"SpiralProblem: __init__: Candidate weight selection: {self.candidate_weight_selection}")
         self.early_stopping = _SpiralProblem__early_stopping
         self.logger.verbose(f"SpiralProblem: __init__: Early stopping: {self.early_stopping}")
         self.max_iterations = _SpiralProblem__max_iterations
@@ -467,6 +471,7 @@ class SpiralProblem(object):
                     candidate_learning_rate=self.candidate_learning_rate,
                     candidate_convergence_threshold=self.candidate_convergence_threshold,
                     candidate_patience=self.candidate_patience,
+                    candidate_weight_selection=self.candidate_weight_selection,
                     candidate_pool_size=self.candidate_pool_size,
                     candidate_epochs=self.candidate_epochs,
                     max_iterations=self.max_iterations,

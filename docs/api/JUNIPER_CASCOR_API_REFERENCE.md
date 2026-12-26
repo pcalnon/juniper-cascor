@@ -379,11 +379,12 @@ Content-Type: application/json
   "max_iterations": 100,
   "init_output_weights": "zero",
   "optimizer_type": "Adam",
-  "activation_function_name": "Tanh"
+  "activation_function_name": "Tanh",
+  "candidate_weight_selection": "best"
 }
 ```
 
-**Body model** — `NetworkCreateRequest` (`src/api/models/network.py`). All fields optional; defaults match the snippet above. `optimizer_type` ∈ `{Adam, AdamW, SGD, RMSprop, NAdam, RAdam, Adamax, Adagrad, Adadelta, Adafactor, ASGD, LBFGS, Rprop, Muon}`. `activation_function_name` ∈ `{Identity, Tanh, Sigmoid, ReLU, LeakyReLU, ELU, SELU, GELU, Softmax, Softplus, Hardtanh, Softshrink, Tanhshrink}`.
+**Body model** — `NetworkCreateRequest` (`src/api/models/network.py`). All fields optional; defaults match the snippet above. `optimizer_type` ∈ `{Adam, AdamW, SGD, RMSprop, NAdam, RAdam, Adamax, Adagrad, Adadelta, Adafactor, ASGD, LBFGS, Rprop, Muon}`. `activation_function_name` ∈ `{Identity, Tanh, Sigmoid, ReLU, LeakyReLU, ELU, SELU, GELU, Softmax, Softplus, Hardtanh, Softshrink, Tanhshrink}`. `candidate_weight_selection` ∈ `{best, last}`: which weights a trained candidate keeps, those of its epoch of highest correlation (the default) or those training left (the earlier behavior, which reproduces earlier results). It is also accepted in `params` at start and by `PATCH /v1/training/params`, echoed by `GET /v1/training/params`, and applies from the next candidate-training phase. While it is not `last`, candidate pools are not sent to remote workers.
 
 **Example call**:
 

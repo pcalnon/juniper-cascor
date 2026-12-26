@@ -462,6 +462,23 @@ class TestPhase6EA5SnapshotRoundTrip:
         loaded = serializer.load_network(temp_file, CascadeCorrelationNetwork)
         assert loaded.init_output_weights == "random"
 
+    def test_candidate_weight_selection_roundtrip(self, serializer, temp_file):
+        config = CascadeCorrelationConfig.create_simple_config(input_size=2, output_size=1, max_hidden_units=3, candidate_weight_selection="last")
+        network = CascadeCorrelationNetwork(config=config)
+        serializer.save_network(network, temp_file)
+        assert serializer.load_network(temp_file, CascadeCorrelationNetwork).candidate_weight_selection == "last"
+
+    def test_a_snapshot_without_candidate_weight_selection_restores_last(self, serializer, temp_file):
+        """Written before the setting existed, a snapshot was trained with "last", the only behavior there was, so it
+        resumes with "last" rather than today's default "best"."""
+        import h5py
+
+        config = CascadeCorrelationConfig.create_simple_config(input_size=2, output_size=1, max_hidden_units=3, candidate_weight_selection="best")
+        serializer.save_network(CascadeCorrelationNetwork(config=config), temp_file)
+        with h5py.File(temp_file, "r+") as f:
+            del f["config"].attrs["candidate_weight_selection"]
+        assert serializer.load_network(temp_file, CascadeCorrelationNetwork).candidate_weight_selection == "last"
+
     def test_full_tunable_set_roundtrip(self, serializer, temp_file):
         """Every newly-persisted field at once — guards against any single
         field shadowing another (e.g. a name collision between an arch
