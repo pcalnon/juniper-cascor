@@ -22,9 +22,10 @@ WHAT IT PINS, AND HOW EACH PART CAN FAIL
    run-verdict marker, since those are INFO records), and Path C's installed handlers, including
    the rotation parameters juniper-ml globs against.
 2. **The real emit path** -- a CHILD PROCESS (``helpers/log_envelope_emitter.py``) drives all
-   three writers into one file. It has to be a child: ``conftest.py``'s session-scoped
-   ``_cache_logging_system`` replaces ``Logger._log_at_level`` with a no-op for the whole session,
-   so any in-process emit would pass whatever the envelope looked like. Records are compared
+   three writers into one file. It is a child because the envelope depends on process-wide state
+   (``LogConfig``'s ``dictConfig``, Path C's root handlers) that a fresh interpreter starts clean.
+   Until 2026-12-26 ``conftest.py``'s ``_cache_logging_system`` also stubbed ``Logger._log_at_level``
+   for the whole session; that stub is gone (juniper-ml logging requirement LR-80). Records are compared
    byte-for-byte (modulo the timestamp VALUE, whose FORMAT and precision are checked), and each
    record's ``func:LINE`` against the emitter's own AST -- which makes this the detector for
    roadmap P2.1 (moving frame capture inside ``_log_at_level``).
