@@ -61,6 +61,11 @@ class TaskResult:
     # none and keeps its candidates' last weights. The cascade refuses a result whose rule is not its pool's (design
     # note 2026-12-24 §11.6, W10).
     candidate_weight_selection: str = _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST
+    # The candidate patience and convergence threshold the worker built its unit with, as it reports them. None means
+    # the worker reported none: it predates the controls, or the task sent none, and its unit used its own defaults
+    # (design note 2026-12-24 §11.7).
+    candidate_patience: int | None = None
+    candidate_convergence_threshold: float | None = None
 
 
 class CascorWorkerTaskProtocol:
@@ -148,6 +153,8 @@ class CascorWorkerTaskProtocol:
             tensors=tensors,
             error_message=msg.get("error_message"),
             candidate_weight_selection=msg.get("candidate_weight_selection", _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST),
+            candidate_patience=msg.get("candidate_patience"),
+            candidate_convergence_threshold=msg.get("candidate_convergence_threshold"),
         )
         return ParsedResult(success=msg["success"], result=result, score=msg["correlation"], duration=msg.get("training_duration", 0.0))
 

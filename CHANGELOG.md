@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deployed service with two workers grew no hidden unit where local training grew three. The rebuilt unit now carries
   the correlation, uuid and index the worker reported. Released servers have the defect too (design note
   `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` §11.6.4a).
+- **Remote workers train with the network's candidate patience and convergence threshold.** `training_params` did
+  not carry them, so every remote candidate used juniper-cascor-model's defaults (50 and 0.001), whatever the network
+  was set to. The server now sends both. A pool whose values are not the defaults goes to remote workers only when
+  every worker lists both in its `candidate_controls` capability (juniper-cascor-worker#263). A result that reports
+  other values is retrained locally. A pool on the defaults still uses every worker. Design note
+  `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` §11.7.
 
 ### Changed
 

@@ -4,7 +4,7 @@
 **Sub-Project**: juniper-cascor
 **Author**: Paul Calnon
 **License**: MIT License
-**Version**: 0.5.0
+**Version**: 0.6.0
 **Date**: 2026-12-24
 **Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and later that day that remote workers must carry it before anything is released (§11.6), and he accepted W11 and the release order on 2026-12-26 (§11.6.5, §11.6.6); its other decisions are provisional.
 **Related**: `juniper-canopy/notes/JUNIPER_2026-12-24_JUNIPER-CANOPY_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` (the dashboard side); `juniper-cambium/notes/JUNIPER_2026-12-23_JUNIPER-CAMBIUM_SUB-PROJECT-PLAN-AND-STATUS.md` (the sub-project that tracks this work, its §5.2 and §5.3)
@@ -372,6 +372,23 @@ The Overtoad ruled this order on 2026-12-26 and approved these three releases:
 
 juniper-service-core needs no release.
 
+### 11.7 Remote workers carry the candidate patience and convergence threshold
+
+**Why.** `candidate_patience` and `candidate_convergence_threshold` (CASCOR-505) reach every local candidate, but `training_params` never carried them, so a remote worker trained every candidate with juniper-cascor-model's defaults (50 and 0.001). A network set to other values trained its remote candidates differently from its local ones, silently.
+
+**The mechanism is §11.6's, applied to two more values.** Decisions, all provisional (the Overtoad asked for the gap to be closed and has not ruled the mechanism):
+
+| ID | Decision | Reason |
+|---|---|---|
+| C-R1 | `training_params` carries both, from the pool's tasks | As W8: a worker never falls back to its own default for a pool that set a value |
+| C-R2 | A worker lists the controls it applies in a `candidate_controls` capability. A pool whose values are not the unit's defaults goes remote only when every registered worker lists both; a pool on the defaults goes to any worker | As W9. A worker that lists nothing (0.7.0) trains with the defaults, which is right for a pool that uses them, so the common case keeps every worker |
+| C-R3 | A result reports the values it applied; the server drops a result whose values differ from the pool's, reading an absent value as the unit default, and the distributor retrains it locally | As W10 |
+| C-R4 | A worker refuses a task with a control its `CandidateUnit` cannot take | As for the weight rule: failing beats training with other settings |
+
+**Where it lives.** cascor: `_pool_candidate_controls`, `_controls_are_unit_defaults`, `_remote_workers_without_pool_controls`, the payload and refusal in `_dispatch_to_remote_workers`, and `TaskResult.candidate_patience` / `candidate_convergence_threshold` with `parse_result`. juniper-cascor-worker (juniper-cascor-worker#263): `CANDIDATE_CONTROLS`, `supported_candidate_controls`, `execute_training_task`, the result message, and `_build_capabilities`. No juniper-cascor-model or juniper-service-core change.
+
+**Releases.** The server half and the worker half are independent, as in §11.6.6: until workers list `candidate_controls`, a pool off the defaults trains locally, and a pool on them keeps using every worker.
+
 ## 12. Documents the implementation updates
 
 `docs/api/JUNIPER_CASCOR_API_REFERENCE.md`, `docs/api/API_SCHEMAS.md`, `docs/api/API_REFERENCE.md`, `docs/REFERENCE.md` (with the correction of §1), `docs/overview/CONSTANTS_GUIDE.md`, `docs/USER_MANUAL.md`, `notes/FEATURES_GUIDE.md`, `README.md` and `AGENTS.md` (the environment variable table), `CHANGELOG.md`, and `juniper-cascor-model/README.md` and `CHANGELOG.md`.
@@ -385,3 +402,4 @@ juniper-service-core needs no release.
 | 2026-12-26 | 0.3.0 | §11.6: remote workers carry the selector (the Overtoad's ruling of 2026-12-26), decisions W8 to W11, which supersede W6; the evidence and the release order. |
 | 2026-12-26 | 0.4.0 | §11.6.5: W11 accepted by the Overtoad (owner ruling 2026-12-26), with the release order of §11.6.6; W8 to W10 stay provisional. |
 | 2026-12-26 | 0.5.0 | §11.6.4a: a deployed service with real workers over REST, and the remote-correlation defect it found and its fix. |
+| 2026-12-26 | 0.6.0 | §11.7: remote workers carry the candidate patience and convergence threshold, decisions C-R1 to C-R4, provisional. |

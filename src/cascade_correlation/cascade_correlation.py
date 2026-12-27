@@ -1253,6 +1253,39 @@ class CascadeCorrelationNetwork:
         selection = self._pool_weight_selection(tasks)
         return sum(1 for capabilities in self._task_distributor.remote_worker_capabilities() if not (isinstance(honored := capabilities.get("candidate_weight_selection", (_CANDIDATE_UNIT_WEIGHT_SELECTION_LAST,)), (list, tuple)) and selection in honored))
 
+    @staticmethod
+    def _pool_candidate_controls(tasks: list) -> dict:
+        """The candidate patience and convergence threshold a pool's tasks were built with, read from its first task.
+
+        Like the weight selection, they are taken once when the pool is built. A payload without them predates them and
+        trains with the CandidateUnit defaults.
+        """
+        defaults = {"candidate_patience": _CANDIDATE_UNIT_PATIENCE, "candidate_convergence_threshold": _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD}
+        if not tasks:
+            return defaults
+        training_inputs = tasks[0][2]
+        if isinstance(training_inputs, dict):
+            return {key: training_inputs.get(key, default) for key, default in defaults.items()}
+        if len(training_inputs) >= 8:
+            return {"candidate_patience": training_inputs[6], "candidate_convergence_threshold": training_inputs[7]}
+        return defaults
+
+    @staticmethod
+    def _controls_are_unit_defaults(controls: dict) -> bool:
+        """Whether a pool's controls are the ones a worker that does not apply them trains with anyway."""
+        return controls["candidate_patience"] == _CANDIDATE_UNIT_PATIENCE and controls["candidate_convergence_threshold"] == _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD
+
+    def _remote_workers_without_pool_controls(self, tasks: list) -> int:
+        """How many registered remote workers cannot apply the pool's candidate patience and convergence threshold.
+
+        A worker lists the controls it applies in its ``candidate_controls`` capability; one that lists nothing predates
+        them and trains every candidate with the CandidateUnit defaults, which is right only for a pool that uses them.
+        """
+        if self._controls_are_unit_defaults(self._pool_candidate_controls(tasks)):
+            return 0
+        needed = ("candidate_patience", "candidate_convergence_threshold")
+        return sum(1 for capabilities in self._task_distributor.remote_worker_capabilities() if not (isinstance(applied := capabilities.get("candidate_controls", ()), (list, tuple)) and all(key in applied for key in needed)))
+
     def _dispatch_to_remote_workers(
         self,
         tasks: list,
@@ -1296,6 +1329,9 @@ class CascadeCorrelationNetwork:
         # Sent with both values, so a worker never falls back to its own default for a pool that chose one (design note
         # §11.6, W8); a worker that predates the setting ignores the key and keeps the last weights.
         weight_selection = self._pool_weight_selection(tasks)
+        # The pool's early-stopping controls, sent on every task for the same reason (§11.7). A worker that predates them
+        # ignores the keys and trains with the unit's defaults; the dispatch gate sends it only pools that use those.
+        pool_controls = self._pool_candidate_controls(tasks)
         # ISSUE-319 FIX (the actual stall trigger): source the per-round candidate
         # training params from the network config, NOT from positional indexing into
         # ``training_inputs``. Under the OPT-5 SharedMemory path ``training_inputs`` is a
@@ -1326,6 +1362,8 @@ class CascadeCorrelationNetwork:
                         "learning_rate": float(self.candidate_learning_rate),
                         "display_frequency": int(self.candidate_display_frequency),
                         "candidate_weight_selection": weight_selection,
+                        "candidate_patience": int(pool_controls["candidate_patience"]),
+                        "candidate_convergence_threshold": float(pool_controls["candidate_convergence_threshold"]),
                     },
                 }
             )
@@ -1392,6 +1430,19 @@ class CascadeCorrelationNetwork:
                     tr.candidate_id,
                     applied_selection,
                     weight_selection,
+                )
+                continue
+            # The controls the worker reports applying; one it does not report was its unit's default (§11.7).
+            applied_controls = {
+                "candidate_patience": _CANDIDATE_UNIT_PATIENCE if getattr(tr, "candidate_patience", None) is None else tr.candidate_patience,
+                "candidate_convergence_threshold": _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD if getattr(tr, "candidate_convergence_threshold", None) is None else tr.candidate_convergence_threshold,
+            }
+            if applied_controls != {"candidate_patience": int(pool_controls["candidate_patience"]), "candidate_convergence_threshold": float(pool_controls["candidate_convergence_threshold"])}:
+                self.logger.warning(
+                    "CascadeCorrelationNetwork: _dispatch_to_remote_workers: Discarding remote result for candidate_id=%s: the worker trained with %r, this pool asked for %r",
+                    tr.candidate_id,
+                    applied_controls,
+                    pool_controls,
                 )
                 continue
 
@@ -2532,7 +2583,10 @@ class CascadeCorrelationNetwork:
             # task to whichever worker asks, so one such worker withholds a "best" pool from all of them (design
             # note §11.6, W9). _dispatch_to_remote_workers still refuses any result that reports another rule (W10).
             incapable_workers = self._remote_workers_without_pool_selection(tasks) if remote_available else 0
-            remote_withheld = incapable_workers > 0
+            # The same holds for the candidate patience and convergence threshold (§11.7): a pool that does not use the
+            # unit's defaults goes remote only when every worker applies both.
+            workers_without_controls = self._remote_workers_without_pool_controls(tasks) if remote_available else 0
+            remote_withheld = incapable_workers > 0 or workers_without_controls > 0
 
             if process_count <= 1 and not remote_available:
                 # Sequential: no local pool, no remote workers
@@ -2541,9 +2595,11 @@ class CascadeCorrelationNetwork:
                 self.logger.debug("CascadeCorrelationNetwork: _execute_candidate_training: Completed sequential processing")
             elif remote_withheld:
                 self.logger.warning(
-                    "CascadeCorrelationNetwork: _execute_candidate_training: candidate_weight_selection=%r is not honored by %d registered remote worker(s); training all %d candidates locally",
+                    "CascadeCorrelationNetwork: _execute_candidate_training: candidate_weight_selection=%r is not honored by %d, and the candidate controls %r are not applied by %d, registered remote worker(s); training all %d candidates locally",
                     self._pool_weight_selection(tasks),
                     incapable_workers,
+                    self._pool_candidate_controls(tasks),
+                    workers_without_controls,
                     len(tasks),
                 )
                 results = self._execute_sequential_training(tasks) if process_count <= 1 else self._execute_parallel_training(tasks, process_count)
