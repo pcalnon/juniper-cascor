@@ -57,9 +57,15 @@ The shared logger prints each record to the console and appends it to a log file
   created on demand.
 - **When it cannot be written** (read-only filesystem, permission, full disk), records still reach the console, one
   notice per process on stderr says so, and training continues.
-- **Level.** `JUNIPER_CASCOR_LOG_LEVEL` (legacy `CASCOR_LOG_LEVEL` still honored) sets the level at import;
-  `Logger.set_level(...)` and a `CandidateUnit`'s `CandidateUnit__log_level_name` change it at runtime. The level
-  is class-wide, so the most recently built unit's level applies to every unit in the process.
+- **Level.** A `CandidateUnit`'s `CandidateUnit__log_level_name` sets that unit's own level; left `None`, the unit
+  follows the class level, which `Logger.set_level(...)` sets, then `JUNIPER_CASCOR_LOG_LEVEL` (legacy
+  `CASCOR_LOG_LEVEL` still honored), then `JUNIPER_LOG_LEVEL`, then `INFO` (20). Levels, low to high: TRACE 1,
+  VERBOSE 5, DEBUG 10, INFO 20, STATUS 22, AUDIT 25, WARNING 30, ERROR 40, CRITICAL 50, FATAL 60.
+- **Precedence.** Every setting (level, mode, directory, file, format, console) is decided when a record is written
+  by the first of eight layers that holds a value: object setter, class setter, `JUNIPER_CASCOR_LOG_<PARAM>`,
+  `JUNIPER_LOG_<PARAM>`, the logging YAML, a project config mapping (`Logger._project_config_settings`), cascor's
+  constants, juniper-logging's defaults. A variable set after import still applies, and a setter outranks it.
+  `tests/test_logging_precedence.py` checks the whole table, against the built wheel in CI.
 
 ## Relationship to juniper-cascor
 

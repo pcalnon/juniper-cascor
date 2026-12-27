@@ -4,16 +4,16 @@ This document provides a comprehensive reference for all configuration options, 
 
 ## Environment Variables
 
-### CASCOR_LOG_LEVEL
+### JUNIPER_CASCOR_LOG_LEVEL and the other logging variables
 
-Override the default log level at runtime without modifying code.
+Override the log level, and the other logging settings, at runtime without modifying code.
 
 | Attribute | Value |
 |-----------|-------|
-| **Variable** | `CASCOR_LOG_LEVEL` |
-| **Type** | String |
+| **Variable** | `JUNIPER_CASCOR_LOG_LEVEL` (deprecated: `CASCOR_LOG_LEVEL`; project-wide: `JUNIPER_LOG_LEVEL`) |
+| **Type** | String: a level name or number |
 | **Default** | `INFO` |
-| **Valid Values** | `TRACE`, `VERBOSE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`, `FATAL` |
+| **Valid Values** | `TRACE`, `VERBOSE`, `DEBUG`, `INFO`, `STATUS`, `AUDIT`, `WARNING`, `ERROR`, `CRITICAL`, `FATAL` |
 
 **Log Level Hierarchy** (from most to least verbose):
 
@@ -23,34 +23,39 @@ Override the default log level at runtime without modifying code.
 | `VERBOSE` | 5 | Extended debug information |
 | `DEBUG` | 10 | Debug messages for development |
 | `INFO` | 20 | General informational messages |
+| `STATUS` | 22 | Progress and state changes worth keeping at INFO and above |
+| `AUDIT` | 25 | Records kept for audit |
 | `WARNING` | 30 | Warning conditions |
 | `ERROR` | 40 | Error conditions |
 | `CRITICAL` | 50 | Critical errors requiring immediate attention |
 | `FATAL` | 60 | Fatal errors causing application termination |
 
+The same pattern names every other setting: `JUNIPER_CASCOR_LOG_MODE` (`custom` or `12factor`), `JUNIPER_CASCOR_LOG_DIR`, `JUNIPER_CASCOR_LOG_FILE`, `JUNIPER_CASCOR_LOG_FORMAT` (`text` or `json`) and `JUNIPER_CASCOR_LOG_CONSOLE`, each with a `JUNIPER_LOG_<PARAM>` project-wide form below it. The full precedence table, and the defaults under systemd, Kubernetes, a container, a checkout and an installed copy, are in `docs/source/REFERENCE.md` § Logging settings and their precedence.
+
 **Usage Examples:**
 
 ```bash
 # Quiet mode for production/benchmarking (less verbose)
-export CASCOR_LOG_LEVEL=WARNING
+export JUNIPER_CASCOR_LOG_LEVEL=WARNING
 python main.py
 
 # Debug mode for verbose output
-export CASCOR_LOG_LEVEL=DEBUG
+export JUNIPER_CASCOR_LOG_LEVEL=DEBUG
 python main.py
 
 # Maximum verbosity for tracing execution
-export CASCOR_LOG_LEVEL=TRACE
+export JUNIPER_CASCOR_LOG_LEVEL=TRACE
 python main.py
 
 # Single command with environment override
-CASCOR_LOG_LEVEL=WARNING python main.py
+JUNIPER_CASCOR_LOG_LEVEL=WARNING python main.py
 ```
 
 **Notes:**
 
-- Must be set **before** importing cascor modules (the value is read at import time)
-- Invalid values are ignored and the default `INFO` level is used
+- The value is read each time a record is written, so a variable set after import still applies; `Logger.set_level(...)` outranks it
+- `JUNIPER_CASCOR_LOG_LEVEL` wins over `CASCOR_LOG_LEVEL` when both are set; the deprecated name warns once
+- An invalid value prints one notice on stderr and the `INFO` default is used
 - The test suite sets `CASCOR_LOG_LEVEL=WARNING` by default to reduce output noise
 
 ### API Server Bind and WebSocket Guardrails
@@ -648,14 +653,16 @@ cd src/tests && bash scripts/run_tests.bash
 cd src/tests/scripts && bash run_benchmarks.bash -q
 
 # Set log level
-export CASCOR_LOG_LEVEL=WARNING
+export JUNIPER_CASCOR_LOG_LEVEL=WARNING
 ```
 
 ### Environment Variable Summary
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `CASCOR_LOG_LEVEL` | Override log level | `WARNING`, `DEBUG`, `TRACE` |
+| `JUNIPER_CASCOR_LOG_LEVEL` | Override log level (deprecated: `CASCOR_LOG_LEVEL`) | `WARNING`, `DEBUG`, `TRACE` |
+| `JUNIPER_CASCOR_LOG_MODE` | `custom` (console plus a file per process) or `12factor` (stdout only) | `custom` |
+| `JUNIPER_CASCOR_LOG_DIR` | Directory for `juniper_cascor.<pid>.log` in custom mode | `/var/log/juniper` |
 
 ### Default Paths
 

@@ -584,17 +584,43 @@ self.output_bias = torch.randn(..., requires_grad=True)
 
 ### Logging Overhead
 
-**Log level and directory via environment** (read when `cascor_constants` is imported, so set them before the process starts):
+#### Logging settings and their precedence
+
+Each logging setting is decided when a record is written, by the first of eight layers that holds a value, highest first (juniper-logging's LR-31 table, the same in every Juniper logger). A setter therefore outranks the environment even when the variable was set before import, and a variable set after import still applies.
+
+| # | Layer | How to set it in cascor |
+|---|-------|-------------------------|
+| 1 | Object | `Logger.bind(name).set_level(...)`: one bound logger, such as a `CandidateUnit`'s |
+| 2 | Class | `Logger.set_level(...)`, `Logger.set_mode(...)` and the other class setters |
+| 3 | Application environment | `JUNIPER_CASCOR_LOG_<PARAM>`; for the level, the deprecated `CASCOR_LOG_LEVEL` too |
+| 4 | Project environment | `JUNIPER_LOG_<PARAM>`, shared by every Juniper application |
+| 5 | Application config | the `juniper` logger's `level` in `src/log_config/logging_config.yaml` |
+| 6 | Project config | `Logger._project_config_settings`, a mapping a host sets (`{"level": "INFO"}`); cascor reads no project config file itself |
+| 7 | Application constant | cascor's constants: level `INFO`, file `juniper_cascor.<pid>.log`, and the directory below |
+| 8 | Project constant | juniper-logging's defaults: mode from the environment (below), format `text`, console on |
+
+The parameters and their variables (`JUNIPER_LOG_<PARAM>` is the project-wide name for each):
+
+| Parameter | Variable | Values |
+|-----------|----------|--------|
+| level | `JUNIPER_CASCOR_LOG_LEVEL` | a name or number from the level table below |
+| mode | `JUNIPER_CASCOR_LOG_MODE` | `custom` (console plus a file per process) or `12factor` (stdout only) |
+| directory | `JUNIPER_CASCOR_LOG_DIR` | where `juniper_cascor.<pid>.log` is written, in custom mode |
+| file | `JUNIPER_CASCOR_LOG_FILE` | the file name; `{pid}` becomes the process ID |
+| format | `JUNIPER_CASCOR_LOG_FORMAT` | `text` or `json` |
+| console | `JUNIPER_CASCOR_LOG_CONSOLE` | `true` or `false` |
 
 ```bash
 export JUNIPER_CASCOR_LOG_LEVEL=WARNING  # Production/benchmarking
 export JUNIPER_CASCOR_LOG_LEVEL=DEBUG    # Development
 export JUNIPER_CASCOR_LOG_LEVEL=TRACE    # Maximum verbosity
-export JUNIPER_CASCOR_LOG_DIR=/path/to/logs  # Where juniper_cascor.<pid>.log is written
-export JUNIPER_CASCOR_LOG_MODE=custom        # custom (a file per process) or 12factor (stdout only)
+export JUNIPER_CASCOR_LOG_DIR=/path/to/logs
+export JUNIPER_CASCOR_LOG_MODE=custom
 ```
 
-`CASCOR_LOG_LEVEL` is the deprecated name: it still works with a `DeprecationWarning`, and `JUNIPER_CASCOR_LOG_LEVEL` wins when both are set. Without `JUNIPER_CASCOR_LOG_DIR`, a checkout (and the image) logs to `<repo>/logs/`, and an installed copy logs to `$XDG_STATE_HOME/juniper/juniper-cascor/logs/` (`~/.local/state/...` when unset). A log file cascor cannot write falls back to the console with one notice on stderr; training continues.
+**What each context gets by default.** Under systemd (`INVOCATION_ID` or `JOURNAL_STREAM` set), Kubernetes (`KUBERNETES_SERVICE_HOST`) or a container (`/.dockerenv`), the mode is `12factor`: records go to stdout, timestamps in ISO 8601 UTC, and no file is written. Anywhere else the mode is `custom`: records go to the console and to `juniper_cascor.<pid>.log`, which rotates at 10 MB and keeps 5 backups. A checkout (and the image, when set to custom) writes that file under `<repo>/logs/`; an installed copy, such as the worker's wheel, writes it under `$XDG_STATE_HOME/juniper/juniper-cascor/logs/` (`~/.local/state/...` when unset), never inside the environment. The level defaults to `INFO` (20) everywhere.
+
+`CASCOR_LOG_LEVEL` still works with a `DeprecationWarning`, and `JUNIPER_CASCOR_LOG_LEVEL` wins when both are set. An invalid value prints one notice on stderr and falls back to the constant; it does not raise. A log file cascor cannot write falls back to the console with one notice on stderr; training continues.
 
 The logger ships in two copies: `src/log_config/` and the `juniper-cascor-model` package that the distributed worker imports. The package's copy is generated from `src/` and byte-gated against it, so both behave the same.
 
@@ -613,6 +639,8 @@ if self.logger.isEnabledFor(logging.DEBUG):
 - VERBOSE (5)
 - DEBUG (10)
 - INFO (20)
+- STATUS (22)
+- AUDIT (25)
 - WARNING (30)
 - ERROR (40)
 - CRITICAL (50)

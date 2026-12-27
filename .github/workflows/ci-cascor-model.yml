@@ -204,7 +204,7 @@ jobs:
       - name: Validate distribution metadata
         run: twine check dist/*
 
-      - name: Run the cascor#814 logger tests against the built wheel (LR-73)
+      - name: Run the cascor#814 logger tests and LR-31's precedence table against the built wheel (LR-73)
         # The test job imports an editable install, which is not what consumers get: 0.1.0 shipped
         # a logger that ignored set_level because nothing tested the wheel (cascor#814). With
         # JUNIPER_CASCOR_MODEL_TEST_WHEEL=1 each case imports the installed copy, from outside the
@@ -217,6 +217,7 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install dist/*.whl pytest
           python tests/test_logger_level_814.py
+          python tests/test_logging_precedence.py
 
   required-checks:
     # The context ruleset 15081045 requires (Overtoad ruling, 2026-11-16). It runs on every PR

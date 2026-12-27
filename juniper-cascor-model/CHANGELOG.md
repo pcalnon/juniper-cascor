@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **LR-31's eight layers decide every logging setting, and a test checks the whole table, against the built wheel
+  too** (juniper-ml logging plan PR 2.7; LR-33, LR-73, LR-95, ruling C3). The logger passes juniper-logging's resolver
+  two more layers: a project config mapping, `Logger._project_config_settings` (layer 6, empty unless a host sets it),
+  and juniper-logging's project constants, `_PROJECT_LOG_CONSTANTS` (layer 8: level `INFO`, file
+  `juniper_cascor.{pid}.log`, format `text`, console on, mode by `default_mode()`, directory by `default_log_dir`).
+  cascor's own constants stay layer 7; it has none for mode, format and console, so juniper-logging's defaults decide
+  those. `test_logging_precedence.py` runs `juniper_logging.testing.precedence_cases()` (each adjacent pair of layers
+  both ways, all eight together, each alone, and cascor#814) through cascor's own route for each layer and the real
+  emit path; the model package's CI build job also runs it against the installed wheel. The reference documents the
+  table, every variable, the level numbers and each context's defaults.
+
 - **A candidate's per-epoch records are DEBUG, and a training call's `display_frequency` decides its progress
   records** (juniper-ml logging plan PR 2.6; LR-64, LR-65). `Forward pass`, `Calculating correlation`, `Correlation
   result` and `Final correlation effectiveness` were INFO, four records per candidate per epoch; at INFO a pool of 16
