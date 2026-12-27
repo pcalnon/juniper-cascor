@@ -47,11 +47,11 @@
 #
 #
 #####################################################################################################################################################################################################
-import contextlib
 import datetime
 
 # import logging
 import logging.config
+import logging.handlers
 import os
 import pathlib
 import sys
@@ -101,6 +101,7 @@ from cascor_constants.constants import (
     _LOGGER_LOG_LEVEL_REDEFINITION,
     _LOGGER_LOG_LOGGING_CONFIGURED_DEFAULT,
     _LOGGER_LOG_MESSAGE_DEFAULT,
+    _LOGGER_NAME,
     _LOGGER_PREFIX_FIELD_NAME_ASCTIME,
     _LOGGER_PREFIX_FIELD_NAME_FILENAME,
     _LOGGER_PREFIX_FIELD_NAME_FUNCTION_NAME,
@@ -112,6 +113,7 @@ from cascor_constants.constants import (
     _LOGGER_PREFIX_FRAME_LINE_NAME,
     _LOGGER_PREFIX_NAME,
 )
+from cascor_constants.constants_logging.constants_logging import _LOGGER_LOG_FILE_BACKUP_COUNT, _LOGGER_LOG_FILE_MAX_BYTES
 
 
 ########################################################################################################################################
@@ -133,7 +135,61 @@ class _LoggerClassSettings(type):
     _log_level = property(lambda cls: cls.get_level(), lambda cls, value: cls.set_level(value), lambda cls: cls.set_level(None))
     _logging_file_path = property(lambda cls: str(cls.get_dir()), lambda cls, value: cls.set_dir(value), lambda cls: cls.set_dir(None))
     _logging_file_name = property(lambda cls: cls.get_file(), lambda cls, value: cls.set_file(value), lambda cls: cls.set_file(None))
-    _logging_file = property(lambda cls: os.path.join(cls.get_dir(), cls.get_file()), lambda cls, value: cls._set_logging_file(value), lambda cls: cls._set_logging_file(None))
+    _logging_file = property(lambda cls: os.path.join(cls.get_dir(), _for_this_process(cls.get_file())), lambda cls, value: cls._set_logging_file(value), lambda cls: cls._set_logging_file(None))
+
+
+########################################################################################################################################
+# PLAN PR 2.3 (LR-43, LR-44): one file per process, written and rotated by one handler
+########################################################################################################################################
+def _for_this_process(file_name: str) -> str:
+    """The file name with ``{pid}`` replaced by this process's PID, read now, so a forked child names its own file (ruling C5)."""
+    return file_name.replace("{pid}", str(os.getpid()))
+
+
+class _FileSink(logging.handlers.RotatingFileHandler):
+    """The one handler that writes, and rotates, one process's log file (LR-44).
+
+    Paths A, B and C each format their own record and hand this sink the finished line, so each path keeps its shape
+    while one handler owns the file. The file opens at the first record: a directory that does not exist yet is created
+    then, and one that cannot be written is said once per process on stderr while the records still reach the console
+    (LR-42, ruling C7). Every record is flushed as it is written.
+    """
+
+    def __init__(self, path: str) -> None:
+        super().__init__(path, maxBytes=_LOGGER_LOG_FILE_MAX_BYTES, backupCount=_LOGGER_LOG_FILE_BACKUP_COUNT, encoding="utf-8", delay=True)
+        self.setFormatter(logging.Formatter("%(message)s"))
+
+    def write_line(self, line: str, levelno: int = logging.NOTSET) -> None:
+        self.handle(logging.makeLogRecord({"msg": line, "levelno": levelno, "levelname": logging.getLevelName(levelno)}))
+
+    def _open(self):
+        os.makedirs(os.path.dirname(self.baseFilename) or ".", exist_ok=True)
+        return super()._open()
+
+    def handleError(self, record) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, OSError):
+            Logger._report_file_sink_failure(self.baseFilename, exc)
+        else:
+            super().handleError(record)
+
+
+class ProcessFileHandler(logging.Handler):
+    """A stdlib handler that writes to the class Logger's file for this process (PLAN PR 2.3).
+
+    The logging YAML (Path B) and the service's ``configure_logging`` (Path C) install this instead of their own file
+    handlers. It formats the record with its own formatter and passes the line to the process's ``_FileSink``, so the
+    file is the one Path A writes, resolved when the record is written (directory, name and PID), and only the sink
+    rotates it. It opens nothing itself.
+    """
+
+    def emit(self, record) -> None:
+        try:
+            line = self.format(record)
+        except Exception:
+            self.handleError(record)
+            return
+        Logger._file_sink().write_line(line, record.levelno)
 
 
 ########################################################################################################################################
@@ -247,6 +303,13 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     _class_settings: dict = {}
     _resolved_settings: dict = {}
     _settings_failure_reported: set = set()
+    # PLAN PR 2.3 (LR-31): what the logging YAML says, LR-31's application-config layer, below every environment
+    # variable. ``Logger.__init__`` fills it from the YAML's ``juniper`` logger when it loads the file.
+    _config_settings: dict = {}
+    # PLAN PR 2.3 (LR-43, LR-44): this process's file sinks, one per file, and the PID they belong to. A forked child
+    # inherits its parent's; the first record it writes finds the PID changed and starts its own.
+    _file_sinks: dict = {}
+    _file_sinks_pid = None
 
     # _level_trace = logging.getLevelName(1)
     _level_trace = "TRACE"
@@ -608,6 +671,30 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     def refresh_settings(cls) -> None:
         """Re-read the environment at the next use. Class settings stay; only their resolution is redone."""
         cls._resolved_settings.clear()
+        cls._sync_stdlib_level()
+
+    @classmethod
+    def _sync_stdlib_level(cls) -> None:
+        # PLAN PR 2.3 (LR-35): once the YAML has configured the ``juniper`` stdlib logger (Path B), it filters at the
+        # class level, so the class path and the stdlib path follow one resolution. Before that it has only a
+        # NullHandler and no level of its own.
+        if cls.is_configured():
+            # Resolved without memoising: a setter clears the memo, and the next record refills it.
+            logging.getLogger(_LOGGER_NAME).setLevel(cls._class_settings.get("level") or cls._resolve_setting("level"))
+
+    @classmethod
+    def _file_sink(cls, path=None) -> "_FileSink":
+        """This process's sink for ``path`` (default: the class file now), made at first use; one per file (LR-44)."""
+        path = os.path.abspath(cls._logging_file if path is None else path)
+        if cls._file_sinks_pid != os.getpid():
+            # A forked child: the inherited sinks write the parent's files. Drop them without closing; closing would
+            # close a descriptor the parent still owns only in the child, and each record was flushed when written.
+            cls._file_sinks = {}
+            cls._file_sinks_pid = os.getpid()
+        sink = cls._file_sinks.get(path)
+        if sink is None:
+            sink = cls._file_sinks.setdefault(path, _FileSink(path))
+        return sink
 
     @classmethod
     def _set_logging_file(cls, path=None) -> None:
@@ -626,6 +713,8 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
         else:
             cls._class_settings[param] = value
         cls._resolved_settings.clear()
+        if param == "level":
+            cls._sync_stdlib_level()
 
     @classmethod
     def _setting(cls, param):
@@ -639,10 +728,10 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     @classmethod
     def _resolve_setting(cls, param):
         # LR-31's layers through juniper-logging's resolver, so cascor reads the same variable names, in the same order,
-        # as every other Juniper logger. cascor has no logging config mapping yet: PLAN PR 2.3 passes its YAML's.
+        # as every other Juniper logger. The logging YAML's level is the application-config layer (PLAN PR 2.3).
         parse, constant, legacy_env = cls._setting_specs()[param]
         try:
-            return resolve(param, app="cascor", class_value=cls._class_settings.get(param), app_constant=constant, legacy_env=legacy_env, parse=parse).value
+            return resolve(param, app="cascor", class_value=cls._class_settings.get(param), app_config=cls._config_settings, app_constant=constant, legacy_env=legacy_env, parse=parse).value
         except ValueError as exc:
             # A bad value in the environment must not raise out of a logging call, nor be ignored silently (LR-15): say
             # where it is, once per parameter and process, and use the constant.
@@ -788,41 +877,19 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
         level_number = cls._resolve_level_number(level)
         threshold = cls._setting("level") if source is None else source._threshold()
         if level_number is not None and level_number >= threshold:
-            logging_file = cls._logging_file if source is None else source._logging_file
             # Lazy formatting: only interpolate %s args when the message passes the level filter
             if args:
                 message = message % args
             _console_message = cls._logging_message(cls._formatter_string_console, cls._console_dict)
-            _file_message = cls._logging_message(cls._formatter_string_file, cls._file_dict)
             print(f"+{_console_message(frame, tsp, level, message)}")
-            _line = f"+{_file_message(frame, tsp, level, message)}\n"
-            try:
-                try:
-                    with open(logging_file, "a") as f:
-                        f.write(_line)
-                except FileNotFoundError:
-                    # The log directory may legitimately not exist yet:
-                    #   * a fresh checkout or `git worktree add` has no `logs/`, and
-                    #     the default directory is the checkout's (since PLAN PR 2.1
-                    #     resolved at first use, see ``_setting``), so the very first
-                    #     classmethod log call crashed the process before anything
-                    #     else could run;
-                    #   * `JUNIPER_CASCOR_LOG_DIR` (Q-6) lets an operator point the log
-                    #     somewhere new, which makes "directory does not exist" a
-                    #     first-class case rather than an edge one.
-                    # `Logger.__init__` does create the directory, but only inside its
-                    # dictConfig branch -- and classmethod calls can precede any
-                    # instance being constructed. Create on demand and retry once;
-                    # this costs nothing on the (overwhelmingly common) happy path.
-                    os.makedirs(os.path.dirname(logging_file) or ".", exist_ok=True)
-                    with open(logging_file, "a") as f:
-                        f.write(_line)
-            except OSError as exc:
-                # LR-42 / ruling C7 (cascor#814): the file is best-effort. A read-only filesystem,
-                # a permission error or a full disk must never raise into the caller -- training
-                # continues, in the service and the CLI alike. The record above already reached
-                # the console; say once per process that the file is not being written.
-                cls._report_file_sink_failure(logging_file, exc)
+            # PLAN PR 2.3: 12-factor mode writes stdout only and opens no file (LR-02, ruling C8). In custom mode the line
+            # goes to this process's file through its one sink (LR-43, LR-44), which creates a missing directory (a fresh
+            # checkout has no ``logs/``; ``JUNIPER_CASCOR_LOG_DIR`` may name a new one) and, when the file cannot be
+            # written, says so once on stderr instead of raising into training (LR-42, ruling C7).
+            if (cls._setting("mode") if source is None else source.get_mode()) == "12factor":
+                return
+            _file_message = cls._logging_message(cls._formatter_string_file, cls._file_dict)
+            cls._file_sink(cls._logging_file if source is None else source._logging_file).write_line(f"+{_file_message(frame, tsp, level, message)}", level_number)
 
     @classmethod
     def _report_file_sink_failure(cls, path, exc) -> None:
@@ -831,19 +898,40 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
         cls._file_sink_failure_pid = os.getpid()
         print(f"juniper-cascor: cannot write log file {path} ({type(exc).__name__}: {exc}); logging to the console only", file=sys.stderr)
 
-    def _dict_config_without_file_handlers(self, exc, file_handler_names) -> None:
-        # LR-42 / ruling C7 (cascor#814): a file handler that cannot open its file (read-only filesystem,
-        # permission, full disk) must not stop a network from being built. Say so once on stderr, drop the
-        # file handlers and configure the rest. Any other configuration error still raises.
-        if not file_handler_names or not isinstance(exc.__cause__, OSError):
-            raise exc
-        Logger._report_file_sink_failure(os.path.join(self.log_file_path, self.log_file_name), exc.__cause__)
-        for handler_name in file_handler_names:
-            del self.logger_configs["handlers"][handler_name]
-        for section in [*self.logger_configs.get("loggers", {}).values(), self.logger_configs.get("root")]:
-            if isinstance(section, dict) and "handlers" in section:
-                section["handlers"] = [h for h in section["handlers"] if h not in file_handler_names]
-        self.config.dictConfig(self.logger_configs)
+    @classmethod
+    def _apply_class_settings_to_yaml(cls, configs: dict) -> None:
+        """Make the logging YAML (Path B) follow the class settings before ``dictConfig`` applies it (PLAN PR 2.3).
+
+        * Its ``juniper`` level becomes LR-31's application-config layer, below ``JUNIPER_CASCOR_LOG_LEVEL`` and every
+          other environment variable (it used to win over them), and the ``juniper`` logger filters at the resolved
+          class level (``_sync_stdlib_level``).
+        * Its handlers stop filtering: the logger level decides which records pass, so a VERBOSE record reaches the file
+          at ``JUNIPER_CASCOR_LOG_LEVEL=TRACE`` and both modes deliver the same records (LR-07).
+        * Its file handlers write this process's file through ``ProcessFileHandler``, so the class path and this path
+          share one file and one rotation owner (LR-43, LR-44); in 12-factor mode they are removed and nothing opens a
+          file (LR-02). Nothing opens a file here, so an unwritable directory cannot stop a network being built (LR-42).
+        """
+        juniper = configs.get("loggers", {}).get(_LOGGER_NAME)
+        level = juniper.get("level") if isinstance(juniper, dict) else None
+        cls._config_settings = {} if level is None else {"level": level}
+        cls._resolved_settings.clear()
+        if isinstance(juniper, dict):
+            juniper["level"] = cls._setting("level")
+        handlers = configs.get("handlers", {})
+        file_handler_names = set()
+        for handler_name, handler_cfg in handlers.items():
+            if not isinstance(handler_cfg, dict):
+                continue
+            handler_cfg.pop("level", None)
+            if handler_cfg.get("class") in ("logging.FileHandler", "logging.handlers.RotatingFileHandler"):
+                file_handler_names.add(handler_name)
+                handlers[handler_name] = {"()": f"{__name__}.ProcessFileHandler", **({"formatter": handler_cfg["formatter"]} if "formatter" in handler_cfg else {})}
+        if cls._setting("mode") == "12factor":
+            for handler_name in file_handler_names:
+                del handlers[handler_name]
+            for section in [*configs.get("loggers", {}).values(), configs.get("root")]:
+                if isinstance(section, dict) and "handlers" in section:
+                    section["handlers"] = [h for h in section["handlers"] if h not in file_handler_names]
 
     ####################################################################################################################################
     # Define logging methods
@@ -1051,20 +1139,7 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
 
             # Only configure if we have a valid config dictionary and a valid config object
             if self.logger_configs and isinstance(self.logger_configs, dict) and hasattr(self.config, "dictConfig"):
-                # Fix C1: Inject absolute log file path into YAML config to prevent CWD-dependent log file locations.
-                # The YAML configs use relative filenames (e.g., "juniper_cascor.log") which resolve against os.getcwd().
-                # Replace with absolute path derived from project constants to ensure logs always go to <project>/logs/.
-                handlers = self.logger_configs.get("handlers", {})
-                file_handler_names = set()
-                for handler_name, handler_cfg in handlers.items():
-                    if isinstance(handler_cfg, dict) and handler_cfg.get("class") in ("logging.FileHandler", "logging.handlers.RotatingFileHandler"):
-                        file_handler_names.add(handler_name)
-                        abs_log_file = os.path.join(self.log_file_path, self.log_file_name)
-                        # A directory that cannot be created surfaces below, as the file handler failing (LR-42).
-                        with contextlib.suppress(OSError):
-                            os.makedirs(self.log_file_path, exist_ok=True)
-                        Logger.debug(f"Logger: __init__: Overriding handler filename to absolute path: {abs_log_file}")
-                        handler_cfg["filename"] = abs_log_file
+                self._apply_class_settings_to_yaml(self.logger_configs)
                 # Fix C4 (training-runtime defects plan 2026-07-11, §5 T5): logging.config.dictConfig defaults
                 # disable_existing_loggers to True when the key is absent from the config dict, which disabled every
                 # logger created before the engine's first logging init — uvicorn.access / uvicorn.error / uvicorn and
@@ -1083,13 +1158,11 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
                     Logger.debug("Logger: __init__: Root logger already has handlers (host application owns root) — skipping the YAML root section")
                     self.logger_configs.pop("root", None)
                 Logger.debug(f"Logger: __init__: Applying dictConfig with loaded configuration: {self.logger_configs}")
-                try:
-                    self.config.dictConfig(self.logger_configs)  # Load the config Dict into Logging Object
-                except ValueError as exc:
-                    self._dict_config_without_file_handlers(exc, file_handler_names)
+                self.config.dictConfig(self.logger_configs)  # Load the config Dict into Logging Object
                 # Logger.info(f"Logger: __init__: Successfully applied dictConfig: {self.config}")
                 Logger.debug(f"Logger: __init__: Successfully applied dictConfig: {self.config}")
                 Logger.set_configured()
+                Logger._sync_stdlib_level()
                 # Logger.info("Logger: __init__: Successfully applied dictConfig")
                 Logger.debug("Logger: __init__: Successfully applied dictConfig")
             else:
@@ -1851,7 +1924,7 @@ class BoundLogger:
 
     @property
     def _logging_file(self) -> str:
-        return os.path.join(self.get_dir(), self.get_file())
+        return os.path.join(self.get_dir(), _for_this_process(self.get_file()))
 
     # Emit. ``currentframe()`` is this method's frame; the record names its caller, as the class path does.
     def _emit(self, number, name, message, args, frame) -> None:

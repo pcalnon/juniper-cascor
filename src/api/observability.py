@@ -11,8 +11,8 @@ backwards compatibility with existing imports across
 
 What stays in this module:
 
-- :func:`configure_logging` — wraps the shared formatter with cascor's
-  :class:`RotatingFileHandler` for on-disk persistence.
+- :func:`configure_logging` — the service's root logger, on the class Logger's
+  settings: stdout in 12-factor mode, the process's one log file in custom mode.
 - :func:`configure_sentry` — thin wrapper that delegates to the shared
   implementation while pinning cascor's ``traces_sample_rate`` and its
   profiling options. Both of cascor's Sentry init sites call it.
@@ -29,8 +29,8 @@ in juniper-ml.
 
 import logging
 import os
+import sys
 import threading
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Literal
 
@@ -44,7 +44,7 @@ from juniper_observability import get_prometheus_app, normalize_client_ip, parse
 # until R15 routed the bootstrap through :func:`configure_sentry`.
 from juniper_observability.sentry import _strip_sensitive_headers  # noqa: F401 — re-exported for backwards compat
 
-from cascor_constants.constants_logging.constants_logging import _LOGGER_LOG_FILE_BACKUP_COUNT, _LOGGER_LOG_FILE_MAX_BYTES, _LOGGER_SENTRY_TRACES_SAMPLE_RATE
+from cascor_constants.constants_logging.constants_logging import _LOGGER_SENTRY_TRACES_SAMPLE_RATE
 
 _SERVICE_NAME_DEFAULT: str = "juniper-cascor"
 _NAMESPACE_DEFAULT: str = "juniper_cascor"
@@ -75,58 +75,51 @@ def _resolve_log_dir() -> Path:
         return Path(__file__).resolve().parent.parent.parent / "logs"
 
 
-def configure_logging(log_level: str, log_format: str, service_name: str = _SERVICE_NAME_DEFAULT) -> None:
-    """Configure logging — JSON when log_format='json', plain text otherwise.
+def configure_logging(log_level: str | None = None, log_format: str | None = None, service_name: str = _SERVICE_NAME_DEFAULT) -> None:
+    """Configure the service's root logger (Path C) from the class Logger's settings (PLAN PR 2.3).
 
-    Wraps the shared :class:`JuniperJsonFormatter` with juniper-cascor's
-    :class:`RotatingFileHandler` so structured logs continue to land in
-    the canonical ``logs/juniper_cascor.log`` (fix H2). The shared lib's
-    :func:`juniper_observability.configure_logging` is intentionally
-    *not* called here — its console handler would race the file handler
-    set up below and the lib has no notion of cascor's log directory
-    layout.
+    The service and the engine share one resolution (LR-35): a ``log_level`` or ``log_format`` given here (the
+    service's settings pass the ones set by init, the experiment YAML, the environment or ``.env``) becomes the class
+    setting, and anything not given resolves as the class Logger does, from ``JUNIPER_CASCOR_LOG_*``, ``JUNIPER_LOG_*``
+    and the constants. Every cascor level keeps its number at the root: VERBOSE and TRACE no longer collapse to INFO,
+    and a name cascor does not know raises ``ValueError`` instead of becoming INFO (LR-15, LR-36).
+
+    In 12-factor mode records go to stdout only and no file is opened (LR-02, ruling C8). In custom mode the console is
+    stderr, as before, and the file is the class Logger's file for this process, written through ``ProcessFileHandler``,
+    so the service, the engine's class path and its YAML path share one file and one rotation owner (LR-43, LR-44).
+    JSON (``log_format='json'``) applies to the console; the file keeps the text shape. The shared lib's
+    :func:`juniper_observability.configure_logging` is not called: it has no notion of cascor's file.
 
     Args:
-        log_level: Logging level string (e.g. "INFO", "DEBUG").
-        log_format: Format mode — "json" for structured JSON, anything else for plain text.
+        log_level: A cascor level name or number, or ``None`` to resolve it.
+        log_format: ``"json"`` for structured JSON, any other value for plain text, or ``None`` to resolve it.
         service_name: Service name included in JSON log entries.
     """
-    level = getattr(logging, log_level.upper(), logging.INFO)
+    from log_config.logger.logger import Logger, ProcessFileHandler
+
+    Logger.refresh_settings()
+    if log_level is not None:
+        Logger.set_level(Logger._parse_level(log_level))
+    if log_format is not None:
+        Logger.set_format(LOG_FORMAT_JSON if log_format == LOG_FORMAT_JSON else "text")
+    level = Logger._setting("level")
+    twelve_factor = Logger.get_mode() == "12factor"
+
     root = logging.getLogger()
     root.setLevel(level)
-
     for handler in root.handlers[:]:
         root.removeHandler(handler)
 
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(level)
-
-    if log_format == LOG_FORMAT_JSON:
+    console_handler = logging.StreamHandler(sys.stdout if twelve_factor else None)
+    if Logger.get_format() == LOG_FORMAT_JSON:
         console_handler.setFormatter(JuniperJsonFormatter(service=service_name))
     else:
         console_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
-
     root.addHandler(console_handler)
 
-    log_dir = _resolve_log_dir()
-    log_file = log_dir / "juniper_cascor.log"
-    try:
-        os.makedirs(log_dir, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            str(log_file),
-            maxBytes=_LOGGER_LOG_FILE_MAX_BYTES,
-            backupCount=_LOGGER_LOG_FILE_BACKUP_COUNT,
-            encoding="utf-8",
-        )
-    except OSError as exc:
-        # LR-42 / ruling C7 (cascor#814): a log directory the service cannot write (read-only
-        # filesystem, permission, full disk) must not stop it starting. Keep the console handler
-        # and say so once per process, sharing the engine logger's notice so the two sinks print one.
-        from log_config.logger.logger import Logger
-
-        Logger._report_file_sink_failure(log_file, exc)
+    if twelve_factor:
         return
-    file_handler.setLevel(logging.DEBUG)
+    file_handler = ProcessFileHandler()
     file_handler.setFormatter(logging.Formatter("[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"))
     root.addHandler(file_handler)
 

@@ -324,14 +324,19 @@ conda list --export > conf/conda_environment.yaml
 | `pytest` | Test framework |
 | `pyyaml` | YAML configuration parsing |
 
-### conf/logging_config.yaml
+### src/log_config/logging_config.yaml
 
-YAML-based logging configuration loaded by Python's `logging.config.dictConfig`.
+YAML logging configuration for the `juniper` stdlib logger, loaded by Python's `logging.config.dictConfig`. It ships inside the `log_config` package, so a checkout, the wheel and the image all read the same file. The code applies it with the class Logger's settings:
+
+- The `juniper` logger's `level` is a default only: `JUNIPER_CASCOR_LOG_LEVEL`, `JUNIPER_LOG_LEVEL` and the deprecated `CASCOR_LOG_LEVEL` outrank it, and the logger filters at the resolved level.
+- Handlers carry no level, so the logger level decides which records pass.
+- `handler_file` writes the process's own file, `juniper_cascor.<pid>.log` in the resolved log directory; its `filename` is not used. In 12-factor mode (`JUNIPER_CASCOR_LOG_MODE=12factor`, the default under systemd, Kubernetes or a container) it is removed and records go to stdout only.
 
 **Structure:**
 
 ```yaml
 version: 1
+disable_existing_loggers: False
 formatters:
   formatter_console:
     format: "[%(filename)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
@@ -342,24 +347,22 @@ formatters:
 handlers:
   handler_console:
     class: logging.StreamHandler
-    level: TRACE
     formatter: formatter_console
     stream: ext://sys.stdout
   handler_file:
     class: logging.FileHandler
-    level: TRACE
     formatter: formatter_file
     filename: juniper_cascor.log
     encoding: utf-8
     mode: a
 loggers:
   juniper:
-    level: TRACE
+    level: INFO
     handlers: [handler_console, handler_file]
     propagate: False
 root:
   handlers: [handler_console, handler_file]
-  level: TRACE
+  level: ERROR
 ```
 
 **Customization:**
@@ -477,15 +480,15 @@ client = JuniperDataClient(
 
 **Purpose:** Application log file storage.
 
-**Default Log File:** `juniper_cascor.log`
+**Default Log File:** `juniper_cascor.<pid>.log`, one per process, rotated as `juniper_cascor.<pid>.log.1` and so on. Only custom mode writes a file; 12-factor mode writes stdout.
 
 **Location Configuration:**
 
-The log file path is configured via constants in `src/cascor_constants/constants.py`:
+`JUNIPER_CASCOR_LOG_DIR` (or `JUNIPER_LOG_DIR`) chooses the directory and `JUNIPER_CASCOR_LOG_FILE` the name; `{pid}` in the name is replaced with the process ID. The defaults are constants in `src/cascor_constants/constants.py`:
 
 ```python
-_CASCOR_LOG_FILE_NAME = "juniper_cascor.log"
-_CASCOR_LOG_FILE_PATH = "./logs/"
+_PROJECT_LOG_FILE_NAME = "juniper_cascor.{pid}.log"
+_PROJECT_LOG_DIR_CONSTANT  # <repo>/logs in a checkout or the image; $XDG_STATE_HOME/juniper/juniper-cascor/logs when installed
 ```
 
 ### reports/
@@ -657,8 +660,8 @@ export CASCOR_LOG_LEVEL=WARNING
 
 | Item | Default Path |
 |------|--------------|
-| Log file | `./logs/juniper_cascor.log` |
-| Logging config | `./conf/logging_config.yaml` |
+| Log file | `./logs/juniper_cascor.<pid>.log` (custom mode) |
+| Logging config | `./src/log_config/logging_config.yaml` |
 | Snapshots | `./snapshots/` |
 | Profiles | `./profiles/` |
 | Coverage HTML | `./src/tests/reports/htmlcov/` |

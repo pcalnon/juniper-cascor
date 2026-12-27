@@ -120,6 +120,7 @@ def emitted(tmp_path_factory):
     report_path = root / "report.json"
     env = {k: v for k, v in os.environ.items() if k not in {"CASCOR_LOG_LEVEL", "JUNIPER_CASCOR_LOG_LEVEL"}}
     env["JUNIPER_CASCOR_LOG_DIR"] = str(log_dir)
+    env["JUNIPER_CASCOR_LOG_MODE"] = "custom"  # the file sink is what this contract pins; 12-factor writes none
     t0 = datetime.datetime.now().replace(microsecond=0) - datetime.timedelta(seconds=1)
     proc = subprocess.run(  # nosec B603 -- fixed interpreter, repo-local script, no user input
         [sys.executable, str(_EMITTER), str(report_path)],
@@ -185,7 +186,7 @@ class TestFormatterGoldens:
     def test_path_b_yaml_is_pinned_whole(self):
         # Whole, not just the two format strings: the handler and logger LEVELS decide whether the
         # run-verdict markers (INFO records on the ``juniper`` logger) reach the file at all.
-        observed = yaml.safe_load((_REPO / "conf" / "logging_config.yaml").read_text(encoding="utf-8"))
+        observed = yaml.safe_load((_SRC / "log_config" / "logging_config.yaml").read_text(encoding="utf-8"))
         _golden_section("path_b_yaml", observed)
 
     def test_path_b_installed_handlers(self, emitted):
@@ -202,12 +203,16 @@ class TestFormatterGoldens:
 
 class TestRealEmitPath:
     def test_all_three_writers_share_one_file_in_the_override_dir(self, emitted):
-        # juniper-ml globs ``logs/juniper_cascor.log*`` (RECON N-4, ~17 consumers); the three writers
-        # sharing ONE name, one of which rotates it, is the N-9 hazard P3.3 exists to settle.
-        name = GOLDEN["path_a"]["log_file_name"]
+        # PLAN PR 2.3 settles RECON N-9 (LR-43, LR-44): the process writes one file, its PID in the name, and the
+        # three writers reach it through one handler, the only one that rotates it. Path B and Path C each install
+        # ProcessFileHandler, and no writer opens a file of its own.
+        name = GOLDEN["path_a"]["log_file_name"].replace("{pid}", str(emitted["report"]["pid"]))
         assert Path(emitted["report"]["path_a"]["logging_file"]) == emitted["log_dir"] / name
-        file_handlers = [h for section in ("path_b", "path_c") for h in emitted["report"][section]["handlers"] if "filename" in h]
-        assert [h["filename"] for h in file_handlers] == [name, name], file_handlers
+        assert sorted(p.name for p in emitted["log_dir"].iterdir()) == [name]
+        file_handlers = [h for section in ("path_b", "path_c") for h in emitted["report"][section]["handlers"] if "sink" in h or "filename" in h]
+        assert [h["class"] for h in file_handlers] == ["log_config.logger.logger.ProcessFileHandler"] * 2, file_handlers
+        for path in ("path A", "path B", "path C"):
+            assert any(path in line for line in emitted["file"]), f"no {path} record in {name}"
 
     @pytest.mark.parametrize("sink,shape", [("file", "A_FILE"), ("stdout", "A_CONSOLE")])
     def test_path_a_records_are_byte_exact_in_both_sinks(self, emitted, sink, shape):
@@ -237,8 +242,10 @@ class TestRealEmitPath:
 
     def test_path_b_file_records(self, emitted):
         lines = [line for line in _ours(emitted["file"]) if "path B" in line]
-        expected = [call for call in _expected_calls("emit_path_b") if call[1] != "debug"]
-        assert len(lines) == len(expected), f"expected {len(expected)} Path B records (DEBUG suppressed by the juniper logger's INFO level), got:\n" + "\n".join(lines)
+        # PLAN PR 2.3 (LR-35): the ``juniper`` logger follows the class level, TRACE when Path B emits, so every
+        # record lands; the YAML's INFO no longer outranks it.
+        expected = _expected_calls("emit_path_b")
+        assert len(lines) == len(expected), f"expected all {len(expected)} Path B records (the juniper logger follows the class level, TRACE here), got:\n" + "\n".join(lines)
         for line, (lineno, method, message) in zip(lines, expected, strict=True):
             shape, match = envelope.classify(line)
             assert shape == "STD_FILE_S", f"not a second-resolution stdlib file record: {line!r}"
@@ -246,19 +253,23 @@ class TestRealEmitPath:
             assert (match.group("file"), match.group("func"), int(match.group("line")), match.group("level"), match.group("msg")) == (_EMITTER.name, "emit_path_b", lineno, method.upper(), message)
 
     def test_path_b_error_also_reaches_stdout_with_a_two_digit_year(self, emitted):
-        lineno, _method, message = next(call for call in _expected_calls("emit_path_b") if call[1] == "error")
+        # PLAN PR 2.3 (LR-07): the console handler no longer filters at ERROR, so every Path B record the logger
+        # admits reaches stdout as well as the file, and the ERROR record is one of them.
+        expected = _expected_calls("emit_path_b")
         lines = [line for line in _ours(emitted["stdout"]) if "path B" in line]
-        assert len(lines) == 1, lines
-        match = envelope.STD_CONSOLE.match(lines[0])
-        assert match, f"not the conf/logging_config.yaml console shape: {lines[0]!r}"
-        assert (match.group("file"), int(match.group("line")), match.group("level"), match.group("msg")) == (_EMITTER.name, lineno, "ERROR", message)
+        assert len(lines) == len(expected), lines
+        for line, (lineno, method, message) in zip(lines, expected, strict=True):
+            match = envelope.STD_CONSOLE.match(line)
+            assert match, f"not the log_config/logging_config.yaml console shape: {line!r}"
+            assert (match.group("file"), int(match.group("line")), match.group("level"), match.group("msg")) == (_EMITTER.name, lineno, method.upper(), message)
+        assert any(call[1] == "error" for call in expected)
 
     def test_path_c_file_record_has_millisecond_precision(self, emitted):
         lines = [line for line in _ours(emitted["file"]) if "path C" in line]
         expected = [call for call in _expected_calls("emit_path_c") if call[1] != "debug"]
         assert len(lines) == len(expected), lines
         shape, match = envelope.classify(lines[0])
-        assert shape == "STD_FILE_MS", f"Path C's RotatingFileHandler has no datefmt, so its records carry ',mmm': {lines[0]!r}"
+        assert shape == "STD_FILE_MS", f"Path C's file formatter has no datefmt, so its records carry ',mmm': {lines[0]!r}"
         assert (match.group("func"), int(match.group("line"))) == ("emit_path_c", expected[0][0])
 
 

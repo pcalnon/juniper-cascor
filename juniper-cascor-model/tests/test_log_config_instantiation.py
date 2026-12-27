@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import textwrap
 
 import pytest
@@ -100,22 +101,31 @@ class TestLoggerRealInstantiation:
         assert instance.log_config_file_name == "does-not-exist.yaml"
 
     def test_valid_config_applies_dictconfig_and_marks_configured(self, tmp_path, restore_logging_state):
-        # A valid dictConfig document applies successfully, overrides the FileHandler
-        # filename to an absolute path under the log dir, and flips the singleton flag.
+        # A valid dictConfig document applies successfully, its FileHandler writes the class
+        # Logger's file for this process (PLAN PR 2.3: juniper_cascor.<pid>.log in the class
+        # directory, created at the first record), and the singleton flag flips.
         (tmp_path / "logging_config.yaml").write_text(_VALID_LOG_CONFIG_YAML)
         Logger.SingletonLoggingConfigured = False
+        Logger.set_dir(tmp_path)
+        Logger.set_mode("custom")
+        try:
+            instance = Logger(
+                _Logger__log_config_file_path=str(tmp_path),
+                _Logger__log_config_file_name="logging_config.yaml",
+                _Logger__log_file_path=str(tmp_path),
+                _Logger__log_level_redefinition=True,
+            )
 
-        instance = Logger(
-            _Logger__log_config_file_path=str(tmp_path),
-            _Logger__log_config_file_name="logging_config.yaml",
-            _Logger__log_file_path=str(tmp_path),
-            _Logger__log_level_redefinition=True,
-        )
-
-        assert Logger.is_configured() is True
-        assert instance.get_logger() is instance
-        # The FileHandler filename override + makedirs must have targeted the tmp log dir.
-        assert (tmp_path / "juniper_cascor.log").exists()
+            assert Logger.is_configured() is True
+            assert instance.get_logger() is instance
+            # The root section may be skipped (pytest's capture handler already owns root), so emit through the
+            # YAML's file handler itself.
+            logging.getHandlerByName("file").handle(logging.makeLogRecord({"msg": "marker-root-record", "levelno": logging.WARNING, "levelname": "WARNING"}))
+            assert "WARNING marker-root-record" in (tmp_path / f"juniper_cascor.{os.getpid()}.log").read_text()
+            assert not (tmp_path / "placeholder.log").exists()
+        finally:
+            Logger.set_dir(None)
+            Logger.set_mode(None)
 
     def test_second_instantiation_short_circuits_when_already_configured(self, tmp_path, restore_logging_state):
         # Once configured globally, a subsequent Logger() must skip YAML configuration

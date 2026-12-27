@@ -575,14 +575,10 @@ Logger.error("Failed to load checkpoint: %s", e)
 
 **Configuration File:**
 
-Logging is configured in `conf/logging_config.yaml`. Adjust handler levels to control verbosity:
+Logging is configured in `src/log_config/logging_config.yaml`. Its handlers carry no level; set the level with `JUNIPER_CASCOR_LOG_LEVEL`, which outranks the file's `juniper` level:
 
-```yaml
-handlers:
-  handler_console:
-    level: DEBUG  # Change to TRACE, INFO, WARNING as needed
-  handler_file:
-    level: DEBUG
+```bash
+export JUNIPER_CASCOR_LOG_LEVEL=DEBUG  # TRACE, VERBOSE, DEBUG, INFO, STATUS, WARNING, ...
 ```
 
 ---

@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -89,14 +90,16 @@ def test_status_sits_between_info_and_warning(private_logger):
 
 
 def test_directory_and_file_setters_decide_where_records_go(private_logger, tmp_path):
-    assert private_logger._logging_file == str(tmp_path / "env-dir" / "juniper_cascor.log")
+    # PLAN PR 2.3: the default file name carries this process's PID, and only custom mode writes a file.
+    assert private_logger._logging_file == str(tmp_path / "env-dir" / f"juniper_cascor.{os.getpid()}.log")
+    private_logger.set_mode("custom")
     private_logger.set_level("INFO")
     private_logger.set_dir(tmp_path / "class-dir")
     private_logger.set_file("run.log")
     _stdout(lambda: private_logger.info("marker-file"))
     assert private_logger._logging_file == str(tmp_path / "class-dir" / "run.log")
     assert "marker-file" in (tmp_path / "class-dir" / "run.log").read_text()
-    assert not (tmp_path / "env-dir" / "juniper_cascor.log").exists()
+    assert not (tmp_path / "env-dir" / f"juniper_cascor.{os.getpid()}.log").exists()
     with pytest.raises(ValueError):
         private_logger.set_file("nested/run.log")
 

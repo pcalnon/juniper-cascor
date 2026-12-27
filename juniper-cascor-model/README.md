@@ -49,7 +49,9 @@ assert "Tanh" in ActivationWithDerivative.ACTIVATION_MAP   # 33 activations, bot
 
 The shared logger prints each record to the console and appends it to a log file.
 
-- **Where the file goes.** An installed copy writes `$XDG_STATE_HOME/juniper/juniper-cascor/logs/juniper_cascor.log`
+- **Where the file goes.** Each process writes its own file, `juniper_cascor.<pid>.log`, and only in custom mode;
+  12-factor mode (`JUNIPER_CASCOR_LOG_MODE=12factor`, the default under systemd, Kubernetes or a container) writes
+  stdout only. An installed copy writes `$XDG_STATE_HOME/juniper/juniper-cascor/logs/juniper_cascor.<pid>.log`
   (`~/.local/state/juniper/juniper-cascor/logs/` when `XDG_STATE_HOME` is unset), never inside the environment or
   site-packages. Set **`JUNIPER_CASCOR_LOG_DIR`** before import to choose the directory; a missing directory is
   created on demand.

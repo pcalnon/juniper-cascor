@@ -21,13 +21,17 @@ in-process path cannot reproduce at all:
 THE THREE WRITERS, ALL INTO ONE FILE (as a real run does -- RECON N-9)
 
 1. **Path A** -- the classmethod ``Logger``. Worker/candidate records; the only ``+`` writer.
-2. **Path B** -- ``logging.getLogger("juniper")`` configured by ``conf/logging_config.yaml``
+2. **Path B** -- ``logging.getLogger("juniper")`` configured by ``log_config/logging_config.yaml``
    through a real ``LogConfig``, built exactly as ``CascadeCorrelationNetwork._init_logging_system``
    builds it. **The run-verdict markers are Path B records**, not Path A: ``fit: Training
    completed.``, ``train_candidates: Executing candidate training with N processes``,
    ``Completed solving SpiralProblem instance`` all land in the file with no ``+``.
-3. **Path C** -- ``api.observability.configure_logging``, the service tier's RotatingFileHandler
-   (the only writer that rotates the shared file, and the only one with millisecond timestamps).
+3. **Path C** -- ``api.observability.configure_logging``, the service tier's root handlers (the
+   only writer with millisecond timestamps).
+
+Since PLAN PR 2.3 (juniper-ml logging plan; LR-43, LR-44) the file is this process's own,
+``juniper_cascor.<pid>.log``, and one handler writes and rotates it: Path A hands it each line, and
+Paths B and C install ``ProcessFileHandler``, which passes their formatted lines to it.
 
 THE CONTRACT WITH THE TEST
 Every ``emit_*`` function makes one single-line call per record. The test derives each record's
@@ -45,6 +49,7 @@ import json
 import logging
 import logging.config
 import logging.handlers
+import os
 import sys
 from pathlib import Path
 
@@ -52,7 +57,7 @@ _SRC = Path(__file__).resolve().parents[2]
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from log_config.logger.logger import Logger  # noqa: E402  -- sys.path must be set first
+from log_config.logger.logger import Logger, ProcessFileHandler  # noqa: E402  -- sys.path must be set first
 
 #: The %-args record: ``_log_at_level`` interpolates only AFTER the level filter passes.
 PERCENT_ARGS_TEMPLATE = "P0.4 reference record: %s-args %d"
@@ -95,6 +100,11 @@ def _handler(handler: logging.Handler) -> dict:
     if isinstance(handler, logging.handlers.RotatingFileHandler):
         out["maxBytes"] = handler.maxBytes
         out["backupCount"] = handler.backupCount
+    if isinstance(handler, ProcessFileHandler):
+        # The one sink both stdlib paths write through, and its rotation (LR-44); its file name carries the PID,
+        # reported once as ``pid`` rather than here, so the golden stays the same from run to run.
+        sink = Logger._file_sink()
+        out["sink"] = {"class": f"{type(sink).__module__}.{type(sink).__name__}", "maxBytes": sink.maxBytes, "backupCount": sink.backupCount}
     if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
         out["stream"] = {sys.stdout: "stdout", sys.stderr: "stderr"}.get(handler.stream, "other")
     return out
@@ -102,7 +112,7 @@ def _handler(handler: logging.Handler) -> dict:
 
 def main(argv: list[str]) -> int:
     report_path = Path(argv[1])
-    report: dict = {}
+    report: dict = {"pid": os.getpid()}
 
     # --- Path B's configuration FIRST, at the default level, the way
     # CascadeCorrelationNetwork._init_logging_system builds it. It must precede the TRACE switch

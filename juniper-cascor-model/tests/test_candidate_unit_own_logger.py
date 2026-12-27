@@ -90,6 +90,7 @@ def test_object_settings_fall_back_to_the_class(tmp_path):
     bound.set_dir(tmp_path / "own")
     bound.set_file("own.log")
     bound.set_level("INFO")
+    bound.set_mode("custom")  # PLAN PR 2.3: only custom mode writes a file
     with contextlib.redirect_stdout(io.StringIO()):
         bound.info("marker-own-file")
     assert "marker-own-file" in (tmp_path / "own" / "own.log").read_text()

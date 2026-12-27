@@ -590,7 +590,8 @@ self.output_bias = torch.randn(..., requires_grad=True)
 export JUNIPER_CASCOR_LOG_LEVEL=WARNING  # Production/benchmarking
 export JUNIPER_CASCOR_LOG_LEVEL=DEBUG    # Development
 export JUNIPER_CASCOR_LOG_LEVEL=TRACE    # Maximum verbosity
-export JUNIPER_CASCOR_LOG_DIR=/path/to/logs  # Where juniper_cascor.log is written
+export JUNIPER_CASCOR_LOG_DIR=/path/to/logs  # Where juniper_cascor.<pid>.log is written
+export JUNIPER_CASCOR_LOG_MODE=custom        # custom (a file per process) or 12factor (stdout only)
 ```
 
 `CASCOR_LOG_LEVEL` is the deprecated name: it still works with a `DeprecationWarning`, and `JUNIPER_CASCOR_LOG_LEVEL` wins when both are set. Without `JUNIPER_CASCOR_LOG_DIR`, a checkout (and the image) logs to `<repo>/logs/`, and an installed copy logs to `$XDG_STATE_HOME/juniper/juniper-cascor/logs/` (`~/.local/state/...` when unset). A log file cascor cannot write falls back to the console with one notice on stderr; training continues.

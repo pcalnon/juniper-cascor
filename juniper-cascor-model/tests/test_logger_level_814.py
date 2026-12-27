@@ -15,6 +15,7 @@ because an editable install is not what consumers get.
 from __future__ import annotations
 
 import json
+import re
 import os
 import subprocess
 import sys
@@ -112,13 +113,16 @@ def test_default_log_directory_is_outside_the_environment(tmp_path):
     for prefix in {sys.prefix, sys.base_prefix, sysconfig.get_paths()["purelib"]}:
         assert not log_file.is_relative_to(Path(prefix).resolve()), f"log file {log_file} is inside {prefix}"
     if _WHEEL:
-        assert log_file == (tmp_path / "state" / "juniper" / "juniper-cascor" / "logs" / "juniper_cascor.log").resolve()
+        assert log_file.parent == (tmp_path / "state" / "juniper" / "juniper-cascor" / "logs").resolve()
+        assert re.fullmatch(r"juniper_cascor\.\d+\.log", log_file.name), log_file.name  # PLAN PR 2.3: one file per process
 
 
 @pytest.mark.skipif(_WHEEL, reason="the source-tree run covers the checkout default")
 def test_source_tree_default_is_unchanged(tmp_path):
     result = _run(tmp_path, "--path-only", JUNIPER_CASCOR_LOG_DIR=None)
-    assert Path(result["logging_file"]).resolve() == (_PACKAGE_ROOT.parent / "logs" / "juniper_cascor.log").resolve()
+    log_file = Path(result["logging_file"]).resolve()
+    assert log_file.parent == (_PACKAGE_ROOT.parent / "logs").resolve()
+    assert re.fullmatch(r"juniper_cascor\.\d+\.log", log_file.name), log_file.name  # PLAN PR 2.3: one file per process
 
 
 if __name__ == "__main__":

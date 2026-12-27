@@ -482,7 +482,10 @@ _PROJECT_CANDIDATE_TRAINING_CONTEXT = _PROJECT_MODEL_CANDIDATE_TRAINING_CONTEXT
 #####################################################################################################################################################################################################
 # Define the default logging configuration file and its path
 _PROJECT_LOG_CONFIG_DIR_NAME_DEFAULT = _PROJECT_CONFIG_DIR_NAME_DEFAULT
-_PROJECT_LOG_CONFIG_DIR_DEFAULT = _PROJECT_CONFIG_DIR_DEFAULT
+# PLAN PR 2.3 (LR-37): the logging YAML ships inside the log_config package, so a checkout, the wheel (where this file's
+# parent is site-packages) and the image (which copies only src/) all read the same file. It lived in conf/, which
+# neither the wheel nor the image carried, so an installed copy fell back to basic logging.
+_PROJECT_LOG_CONFIG_DIR_DEFAULT = pathlib.Path(_PROJECT_SOURCE_DIR, "log_config")
 
 _PROJECT_LOG_LOGGING_CONFIGURED_DEFAULT = False
 
@@ -499,7 +502,10 @@ _PROJECT_LOG_MESSAGE_DEFAULT = "Default Message: Log Config Initialized"
 
 _PROJECT_LOG_FILE_EXT = ".log"
 _PROJECT_LOG_FILE_NAME_ROOT = "juniper_cascor"
-_PROJECT_LOG_FILE_NAME = f"{_PROJECT_LOG_FILE_NAME_ROOT}{_PROJECT_LOG_FILE_EXT}"
+# PLAN PR 2.3 (LR-43, ruling C5): each process writes its own file, the PID in its name. ``{pid}`` is filled when the
+# file is written, not at import, so a forked child, which inherits the parent's constants, still writes its own file.
+# Rotation appends ``.1``, ``.2`` ... after ``.log`` (juniper_cascor.<pid>.log.1).
+_PROJECT_LOG_FILE_NAME = f"{_PROJECT_LOG_FILE_NAME_ROOT}.{{pid}}{_PROJECT_LOG_FILE_EXT}"
 # _PROJECT_LOG_FILE_PATH = pathlib.Path(_PROJECT_LOG_DIR_DEFAULT, _PROJECT_LOG_FILE_NAME)
 _PROJECT_LOG_FILE_PATH = _PROJECT_LOG_DIR_DEFAULT
 
