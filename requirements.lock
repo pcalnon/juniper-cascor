@@ -29,7 +29,7 @@ cuda-toolkit==13.2.2
     # via torch
 cycler==0.12.1
     # via matplotlib
-fastapi==0.168.5
+fastapi==0.169.1
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
@@ -60,14 +60,16 @@ juniper-data==0.18.1
 juniper-data-client==0.6.0
     # via juniper-cascor (pyproject.toml)
 juniper-logging==0.1.1
-    # via juniper-cascor (pyproject.toml)
+    # via
+    #   juniper-cascor (pyproject.toml)
+    #   juniper-observability
 juniper-model-core==0.3.2
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
-juniper-observability==0.4.4
+juniper-observability==0.5.0
     # via juniper-cascor (pyproject.toml)
-juniper-service-core==0.8.1
+juniper-service-core==0.8.2
     # via juniper-cascor (pyproject.toml)
 kiwisolver==1.5.1
     # via matplotlib
@@ -157,7 +159,7 @@ pyparsing==3.3.4
     # via matplotlib
 python-dateutil==4.0.0
     # via matplotlib
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-data
