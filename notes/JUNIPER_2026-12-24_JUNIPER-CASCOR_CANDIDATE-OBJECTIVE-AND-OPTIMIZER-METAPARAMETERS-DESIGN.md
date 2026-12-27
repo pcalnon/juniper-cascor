@@ -4,9 +4,9 @@
 **Sub-Project**: juniper-cascor
 **Author**: Paul Calnon
 **License**: MIT License
-**Version**: 0.3.0
+**Version**: 0.4.0
 **Date**: 2026-12-24
-**Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and later that day that remote workers must carry it before anything is released (§11.6); its other decisions are provisional.
+**Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and later that day that remote workers must carry it before anything is released (§11.6), and he accepted W11 and the release order on 2026-12-26 (§11.6.5, §11.6.6); its other decisions are provisional.
 **Related**: `juniper-canopy/notes/JUNIPER_2026-12-24_JUNIPER-CANOPY_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` (the dashboard side); `juniper-cambium/notes/JUNIPER_2026-12-23_JUNIPER-CAMBIUM_SUB-PROJECT-PLAN-AND-STATUS.md` (the sub-project that tracks this work, its §5.2 and §5.3)
 
 ---
@@ -334,20 +334,20 @@ The learning rate must make the rules differ without growing a weight past 100, 
 
 "Through the cascade" sends one task remote because local slots fill first: the task distributor sends only the overflow beyond the local capacity (one process here) to idle remote workers.
 
-#### 11.6.5 Decisions, provisional
+#### 11.6.5 Decisions
 
-The Overtoad has ruled the goal; the mechanism was chosen for him and stands until he rules otherwise.
+The Overtoad has ruled the goal. **He accepted W11 on 2026-12-26** ("Accept W11 and cut the releases in that order: model 0.2.0, worker 0.8.0, then cascor"). That ruling names W11 alone, so **W8 to W10 stay provisional**: the mechanism was chosen for him and stands until he rules otherwise. Releasing juniper-cascor ships them as they stand; a later ruling against one changes the next release, not this one.
 
 | ID | Decision | Reason |
 |---|---|---|
-| W8 | `training_params` carries `candidate_weight_selection` with both values, from the pool's tasks | A worker never falls back to its own default for a pool that chose a value |
-| W9 | A pool goes remote only when every registered worker advertises its value; a worker that advertises nothing honors `"last"` only | The coordinator cannot route a task by capability, and adding that would need a juniper-service-core release |
-| W10 | A result reporting another rule than the pool's is dropped and retrained locally; one reporting nothing means `"last"` | Catches a worker that registers mid-round or misreports, and needs no service-core change |
-| W11 | The unit constructor's own default is `"last"`; the setting's default stays `"best"` at the network, REST and canopy | Without it, worker 0.7.0 on a new model silently keeps best weights under every server. This is a second default (§8's third hazard); it decides only what a caller that does not name the setting gets, and no caller in cascor relies on it. |
+| W8 (provisional) | `training_params` carries `candidate_weight_selection` with both values, from the pool's tasks | A worker never falls back to its own default for a pool that chose a value |
+| W9 (provisional) | A pool goes remote only when every registered worker advertises its value; a worker that advertises nothing honors `"last"` only | The coordinator cannot route a task by capability, and adding that would need a juniper-service-core release |
+| W10 (provisional) | A result reporting another rule than the pool's is dropped and retrained locally; one reporting nothing means `"last"` | Catches a worker that registers mid-round or misreports, and needs no service-core change |
+| W11 (**accepted**, owner ruling 2026-12-26) | The unit constructor's own default is `"last"`; the setting's default stays `"best"` at the network, REST and canopy | Without it, worker 0.7.0 on a new model silently keeps best weights under every server. This is a second default (§8's third hazard); it decides only what a caller that does not name the setting gets, and no caller in cascor relies on it. |
 
 #### 11.6.6 Release order
 
-Nothing is released. When the Overtoad releases this work:
+The Overtoad ruled this order on 2026-12-26 and approved these three releases:
 
 1. **juniper-cascor-model** (next minor, 0.2.0): the unit with the setting and W11. It must not be released from a commit between juniper-cascor#836 and this change, whose unit default was `"best"`.
 2. **juniper-cascor-worker** (next minor, 0.8.0), with its floor raised to `juniper-cascor-model>=0.2.0`. The worker's code works with model 0.1.1 too (it advertises `["last"]`), so the floor makes `"best"` available rather than keeping the worker correct.
@@ -367,3 +367,4 @@ juniper-service-core needs no release.
 | 2026-12-24 | 0.1.0 | First issue. |
 | 2026-12-26 | 0.2.0 | §11: the third selector, `candidate_weight_selection`, with decisions W1 to W7; W2, the default `"best"`, ruled by the Overtoad. The former §11 and §12 are now §12 and §13. |
 | 2026-12-26 | 0.3.0 | §11.6: remote workers carry the selector (the Overtoad's ruling of 2026-12-26), decisions W8 to W11, which supersede W6; the evidence and the release order. |
+| 2026-12-26 | 0.4.0 | §11.6.5: W11 accepted by the Overtoad (owner ruling 2026-12-26), with the release order of §11.6.6; W8 to W10 stay provisional. |
