@@ -303,3 +303,6 @@ conf/conda_environment_ci_*.yaml
 !conf/conda_environment_ci.yaml
 conf/requirements_ci_*.txt
 !conf/requirements_ci.txt
+
+# setuptools build output of the juniper-cascor-model sub-package (pip install ./juniper-cascor-model writes it)
+juniper-cascor-model/build/
