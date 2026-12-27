@@ -4,7 +4,7 @@
 **Sub-Project**: juniper-cascor
 **Author**: Paul Calnon
 **License**: MIT License
-**Version**: 0.4.0
+**Version**: 0.5.0
 **Date**: 2026-12-24
 **Status**: Design. The Overtoad ruled the two metaparameters and their defaults on 2026-12-24 (§2); the choices in §9 are recommendations and are his to rule, and no code of those two selectors exists. A third selector, `candidate_weight_selection`, was directed on 2026-12-26 and is built on the same path (§11); the Overtoad ruled its default the same day (W2), and later that day that remote workers must carry it before anything is released (§11.6), and he accepted W11 and the release order on 2026-12-26 (§11.6.5, §11.6.6); its other decisions are provisional.
 **Related**: `juniper-canopy/notes/JUNIPER_2026-12-24_JUNIPER-CANOPY_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` (the dashboard side); `juniper-cambium/notes/JUNIPER_2026-12-23_JUNIPER-CAMBIUM_SUB-PROJECT-PLAN-AND-STATUS.md` (the sub-project that tracks this work, its §5.2 and §5.3)
@@ -334,6 +334,22 @@ The learning rate must make the rules differ without growing a weight past 100, 
 
 "Through the cascade" sends one task remote because local slots fill first: the task distributor sends only the overflow beyond the local capacity (one process here) to idle remote workers.
 
+#### 11.6.4a A deployed service with workers, over REST
+
+`util/ad-hoc/2026-12-26_deployed_weight_selection_rest_e2e.py` deploys the service as `scripts/juniper-cascor.service` and the Dockerfile do (`python server.py` in `src/`, its own process, configured by environment variables) and starts each worker as the worker README does (`juniper-cascor-worker --server-url ws://…/ws/v1/workers`). Over REST only, it creates a network with `candidate_weight_selection` (or sets it by `PATCH /v1/training/params`), starts training on the route's spiral generator, and reads the final network from `GET /v1/network/topology`. Two local processes, a pool of 8, candidate learning rate 10, the GPU hidden. `…_matrix.bash` runs every case. "New worker" is juniper-cascor-worker `main` (e62c1715) on juniper-cascor-model from `main` (the 0.2.0 candidate); "old worker" is the published 0.7.0 with model 0.1.1.
+
+| Case (each rule) | Remote tasks | Final network |
+|---|---|---|
+| No workers (the reference) | 0 | `"best"` and `"last"` differ |
+| Two new workers; also with the rule set by PATCH | 6 of 8 per run | equals the reference, both rules |
+| Old and new worker registered together | `"best"`: 0 (W9); `"last"`: 6 | equals the reference, both rules |
+| Old worker alone | `"best"`: 0; `"last"`: 3 | equals the reference, both rules |
+| **Control: `main` at 73864214, two new workers** | 2 | **no hidden unit, against 3 locally** |
+| **Control: before #836 (bbaeda56), two old workers** | 2 | **no hidden unit, against 3 locally** |
+| Before #836, no workers | 0 | equals this change's `"last"` reference |
+
+**The run found a defect older than this setting, now fixed.** `_dispatch_to_remote_workers` rebuilt a remote result as a `CandidateUnit` left at the constructor's correlation of 0.0. `grow_network` compares the pool's best unit's `get_correlation()` with the threshold, so whenever a remote candidate won a pool, growth stopped as `below_threshold`. The rebuilt unit now carries the reported correlation, the task's uuid and its index. The two controls show the defect in `main` and in the released server with the released worker. The fix changes no local run (`main`'s local runs equal this change's).
+
 #### 11.6.5 Decisions
 
 The Overtoad has ruled the goal. **He accepted W11 on 2026-12-26** ("Accept W11 and cut the releases in that order: model 0.2.0, worker 0.8.0, then cascor"). That ruling names W11 alone, so **W8 to W10 stay provisional**: the mechanism was chosen for him and stands until he rules otherwise. Releasing juniper-cascor ships them as they stand; a later ruling against one changes the next release, not this one.
@@ -368,3 +384,4 @@ juniper-service-core needs no release.
 | 2026-12-26 | 0.2.0 | §11: the third selector, `candidate_weight_selection`, with decisions W1 to W7; W2, the default `"best"`, ruled by the Overtoad. The former §11 and §12 are now §12 and §13. |
 | 2026-12-26 | 0.3.0 | §11.6: remote workers carry the selector (the Overtoad's ruling of 2026-12-26), decisions W8 to W11, which supersede W6; the evidence and the release order. |
 | 2026-12-26 | 0.4.0 | §11.6.5: W11 accepted by the Overtoad (owner ruling 2026-12-26), with the release order of §11.6.6; W8 to W10 stay provisional. |
+| 2026-12-26 | 0.5.0 | §11.6.4a: a deployed service with real workers over REST, and the remote-correlation defect it found and its fix. |
