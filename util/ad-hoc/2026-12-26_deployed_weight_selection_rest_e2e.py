@@ -95,16 +95,16 @@ def main() -> int:
     server_log_path = log_dir / f"server-{args.label}.log"
     server_log = open(server_log_path, "w")
     server = subprocess.Popen([sys.executable, "server.py"], cwd=root / "src", env=env, stdout=server_log, stderr=subprocess.STDOUT)
-    workers, worker_logs, worker_log_files = [], [], []
+    workers, worker_logs = [], []
     line: dict = {"label": args.label, "selection": args.selection, "workers": [Path(w).parent.parent.name for w in args.worker]}
     try:
         _wait(lambda: _probe(base), 90, "the service to answer /v1/health")
         for k, script in enumerate(args.worker):
             path = log_dir / f"worker-{args.label}-{k}.log"
             worker_logs.append(path)
-            log = open(path, "w")  # closed in the finally block, after its worker exits
-            worker_log_files.append(log)
-            workers.append(subprocess.Popen([script, "--server-url", f"ws://127.0.0.1:{args.port}/ws/v1/workers", "--heartbeat-interval", "1", "--log-level", "INFO"], stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "TMPDIR": str(HERE / "tmp"), "CUDA_VISIBLE_DEVICES": "", "JUNIPER_CASCOR_WORKER_HEALTH_PORT": str(args.port + 100 + k)}))
+            # The worker inherits its own descriptor for the log, so this process closes its copy once the worker starts.
+            with open(path, "w") as log:
+                workers.append(subprocess.Popen([script, "--server-url", f"ws://127.0.0.1:{args.port}/ws/v1/workers", "--heartbeat-interval", "1", "--log-level", "INFO"], stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "TMPDIR": str(HERE / "tmp"), "CUDA_VISIBLE_DEVICES": "", "JUNIPER_CASCOR_WORKER_HEALTH_PORT": str(args.port + 100 + k)}))
         if args.worker:
             listed = _wait(lambda: _registered(base, len(args.worker)), 120, f"{len(args.worker)} workers to register")
             line["advertised"] = sorted(json.dumps(w.get("capabilities", {}).get("candidate_weight_selection", "<absent>")) for w in listed)
@@ -147,8 +147,6 @@ def main() -> int:
                 w.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 w.kill()
-        for log in worker_log_files:
-            log.close()
         server.terminate()
         try:
             server.wait(timeout=20)
