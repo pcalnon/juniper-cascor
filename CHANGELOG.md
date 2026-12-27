@@ -24,6 +24,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The class `Logger` takes its level table from juniper-logging and resolves its settings when it uses them**
+  (juniper-ml logging plan PR 2.1; LR-10, LR-20, LR-32). STATUS (22) joins the table, with `Logger.status()` and
+  `Logger.STATUS`. The level, directory and file name, and the mode, format and console settings that PR 2.3 puts to
+  work, are read through juniper-logging's resolver the first time they are used and again after any class setter:
+  the class setting, then `JUNIPER_CASCOR_LOG_<PARAM>` (or `CASCOR_LOG_LEVEL`, deprecated), then `JUNIPER_LOG_<PARAM>`,
+  then the constant. A variable set after `import log_config` but before the first record now applies; one changed
+  after that applies after `Logger.refresh_settings()`. New class setters and getters: `set_dir` / `get_dir`,
+  `set_file` / `get_file`, `set_mode` / `get_mode`, `set_format` / `get_format`, `set_console` / `get_console`.
+  - `Logger._log_level` and `Logger._logging_file` read the value resolved now; assigning one is the class setter, and
+    deleting it clears the class setting. `_level_logger_config` and `_level_logger_name` stay readable, assignable and
+    inert, as since P1.1 (LR-23).
+  - `Logger.set_level(<number>)` sets that level. It fell back to the default before.
+  - An unknown value in a logging variable no longer passes silently: one stderr line names the variable, and the
+    constant applies.
+  - New dependency: `juniper-logging>=0.1.1,<0.2.0` (stdlib-only).
+  - The `juniper` logger gets a `NullHandler` when `log_config` is imported (LR-85).
+
 - **A trained candidate now keeps the weights of its best epoch, not its last: default results change**
   (`candidate_weight_selection`, design note
   `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` §11; the

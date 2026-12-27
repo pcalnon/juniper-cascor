@@ -29,6 +29,9 @@ dependencies = [
     # OSV/GHSA 2026-06-14. Do not relax below 2.10.0. See CHANGELOG [Unreleased] / Security.
     "torch>=2.10.0",
     "PyYAML>=6.0",
+    # The Juniper level table and the precedence resolver (juniper-ml logging plan PR 2.1, decision D1): stdlib-only,
+    # so the worker and the accelerator boards gain no web stack. 0.1.0 reached TestPyPI only, so the floor is 0.1.1.
+    "juniper-logging>=0.1.1,<0.2.0",
 ]
 
 [project.optional-dependencies]

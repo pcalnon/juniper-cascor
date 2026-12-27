@@ -227,18 +227,16 @@ class TestLoggerSetGetLevel:
     def test_set_level_with_valid_number(self):
         """Test set_level with valid level number.
 
-        Note: set_level uses _get_level_name which returns None for numbers
-        (since _level_names is keyed by strings), so it falls back to default.
+        A number sets that level (PLAN PR 2.1, LR-20). It used to fall back to the default, because
+        set_level looked the number up in a dict keyed by name; this test pinned that.
         """
         original = Logger._log_level
         try:
             Logger.set_level(10)
-            from cascor_constants.constants import _LOGGER_LOG_LEVEL_NAME
+            assert Logger._log_level == "DEBUG"
 
-            assert Logger._log_level == _LOGGER_LOG_LEVEL_NAME
-
-            Logger.set_level(20)
-            assert Logger._log_level == _LOGGER_LOG_LEVEL_NAME
+            Logger.set_level(22)
+            assert Logger._log_level == "STATUS"
         finally:
             Logger._log_level = original
 

@@ -53,6 +53,7 @@ import datetime
 # import logging
 import logging.config
 import os
+import pathlib
 import sys
 import traceback
 import uuid
@@ -64,6 +65,8 @@ from inspect import currentframe
 from logging import addLevelName
 
 import yaml
+from juniper_logging import resolve
+from juniper_logging.configure import FORMATS, MODES, default_mode
 
 from cascor_constants.constants import (
     _LOGGER_CONTENT_FIELD_NAMES_CONSOLE,
@@ -76,6 +79,7 @@ from cascor_constants.constants import (
     _LOGGER_LOG_CONFIG_FILE_NAME,
     _LOGGER_LOG_CONFIG_FILE_PATH,
     _LOGGER_LOG_DATE_FORMAT,
+    _LOGGER_LOG_DIR_CONSTANT,
     _LOGGER_LOG_FILE_NAME,
     _LOGGER_LOG_FILE_PATH,
     _LOGGER_LOG_FORMATTER_STRING,
@@ -90,6 +94,7 @@ from cascor_constants.constants import (
     _LOGGER_LOG_LEVEL_METHODS_DICT,
     _LOGGER_LOG_LEVEL_METHODS_LIST,
     _LOGGER_LOG_LEVEL_NAME,
+    _LOGGER_LOG_LEVEL_NAME_CONSTANT,
     _LOGGER_LOG_LEVEL_NAMES_LIST,
     _LOGGER_LOG_LEVEL_NUMBERS_DICT,
     _LOGGER_LOG_LEVEL_NUMBERS_LIST,
@@ -110,9 +115,31 @@ from cascor_constants.constants import (
 
 
 ########################################################################################################################################
+# PLAN PR 2.1 (juniper-ml logging plan; LR-20, LR-23, LR-32): class attributes that read the resolved setting
+########################################################################################################################################
+class _LoggerClassSettings(type):
+    """Keeps the class attributes callers already read and assign, over the class settings resolved when used.
+
+    ``Logger._log_level`` reads the name of the level the class filters at now, and assigning a level name or number
+    to it is the class setter, ``set_level``: the juniper-cambium adapter reads it, assigns WARNING and restores what it
+    read (LR-23). Deleting it, which is what ``monkeypatch.setattr`` does on undo, clears the class setting, so the level
+    resolves from the environment again. ``Logger._logging_file`` reads the file the class writes now and assigning a path sets
+    the class directory and file name.
+
+    Data descriptors on the metaclass win over the class's own ``__dict__``, so none of these names may also be
+    assigned in the class body.
+    """
+
+    _log_level = property(lambda cls: cls.get_level(), lambda cls, value: cls.set_level(value), lambda cls: cls.set_level(None))
+    _logging_file_path = property(lambda cls: str(cls.get_dir()), lambda cls, value: cls.set_dir(value), lambda cls: cls.set_dir(None))
+    _logging_file_name = property(lambda cls: cls.get_file(), lambda cls, value: cls.set_file(value), lambda cls: cls.set_file(None))
+    _logging_file = property(lambda cls: os.path.join(cls.get_dir(), cls.get_file()), lambda cls, value: cls._set_logging_file(value), lambda cls: cls._set_logging_file(None))
+
+
+########################################################################################################################################
 # Define the Logger class that extends the logging.Logger class (to add custom log levels)
 ########################################################################################################################################
-class Logger(logging.getLoggerClass()):
+class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
 
     ####################################################################################################################################
     # Define Singleton to determine if Logging has already been Configured
@@ -136,9 +163,7 @@ class Logger(logging.getLoggerClass()):
     _console_name = _LOGGER_DESTINATION_NAME_CONSOLE
     _file_name = _LOGGER_DESTINATION_NAME_FILE
 
-    _logging_file_path = _LOGGER_LOG_FILE_PATH
-    _logging_file_name = _LOGGER_LOG_FILE_NAME
-    _logging_file = os.path.join(_logging_file_path, _logging_file_name)
+    # ``_logging_file_path``, ``_logging_file_name`` and ``_logging_file`` are resolved when read: see _LoggerClassSettings.
     # PID of the process that last said, on stderr, that it cannot write the log file
     # (LR-42 / ruling C7). Keyed by PID rather than a bool so a forked child says so once too.
     _file_sink_failure_pid = None
@@ -177,6 +202,8 @@ class Logger(logging.getLoggerClass()):
     # They could never disagree with ``_log_level`` anyway: all three derive from
     # ``_LOG_CONFIG_LOG_LEVEL_NAME`` and move together with JUNIPER_CASCOR_LOG_LEVEL. Verified
     # across four environments by juniper-ml util/ad-hoc/2026-09-11_p11_level_constants_probe.py.
+    # Since PLAN PR 2.1 ``_log_level`` is resolved when read (_LoggerClassSettings), while these two keep the value read
+    # at import; they still decide nothing, so LR-32's rule that no import-time value outranks a setter holds.
     _level_logger_config = _LOGGER_LOG_LEVEL_LOGGING_CONFIG
     # _level_logger_name = "INFO"  # CASCOR-PERF-001: Was hardcoded, ignoring CASCOR_LOG_LEVEL env var
     _level_logger_name = _LOGGER_LOG_LEVEL_NAME  # CASCOR-PERF-001: Use configured value to respect CASCOR_LOG_LEVEL
@@ -208,8 +235,18 @@ class Logger(logging.getLoggerClass()):
     #: inside a logging call; a log line must never be the thing that fails a training run.
     _frame_unknown = "<unknown>"
 
-    _log_level = _LOGGER_LOG_LEVEL_NAME
-    # _check_log_level = None
+    # ``_log_level`` is resolved when read: see _LoggerClassSettings.
+
+    # PLAN PR 2.1 (LR-20, LR-31, LR-32): the class settings and their resolution. ``_class_settings`` holds what a class
+    # setter set, layer 2 of LR-31; ``_resolved_settings`` memoises each parameter's resolution through layers 2 to 8.
+    # A value is resolved the first time it is used, never at import, and again after any class setter or
+    # ``refresh_settings()``, so a class setter always outranks the environment (cascor#814's failure, impossible by
+    # construction). It is memoised because the guard and the filter run on every record: one ``os.environ`` lookup of
+    # an unset name costs about 1 us (measured 2026-12-27), several per record would undo cascor#573. A process that
+    # changes its own environment after logging calls ``refresh_settings()``.
+    _class_settings: dict = {}
+    _resolved_settings: dict = {}
+    _settings_failure_reported: set = set()
 
     # _level_trace = logging.getLevelName(1)
     _level_trace = "TRACE"
@@ -217,6 +254,7 @@ class Logger(logging.getLoggerClass()):
     _level_verbose = "VERBOSE"
     _level_debug = logging.getLevelName(logging.DEBUG)
     _level_info = logging.getLevelName(logging.INFO)
+    _level_status = "STATUS"
     _level_warning = logging.getLevelName(logging.WARNING)
     _level_error = logging.getLevelName(logging.ERROR)
     _level_critical = logging.getLevelName(logging.CRITICAL)
@@ -243,6 +281,7 @@ class Logger(logging.getLoggerClass()):
         "VERBOSE": _level_verbose,
         "DEBUG": _level_debug,
         "INFO": _level_info,
+        "STATUS": _level_status,
         "WARNING": _level_warning,
         "ERROR": _level_error,
         "CRITICAL": _level_critical,
@@ -261,6 +300,8 @@ class Logger(logging.getLoggerClass()):
     # this module through ``_PROJECT_… -> _LOG_CONFIG_… -> _LOGGER_LOG_LEVEL_NUMBERS_DICT``.
     # A copy, not an alias: mutating one must not silently retarget the other.
     _level_numbers = dict(_LOGGER_LOG_LEVEL_NUMBERS_DICT)
+    # PLAN PR 2.1: number -> name, for the class level getters. Derived from the same table.
+    _level_names_by_number = {number: name for name, number in _level_numbers.items()}
 
     # P1.2(d): symbolic level numbers, so call sites can say ``Logger.TRACE`` instead of a bare
     # ``1``. Deliberately distinct from the ``_level_trace = "TRACE"`` string attributes above --
@@ -270,6 +311,7 @@ class Logger(logging.getLoggerClass()):
     VERBOSE = _level_numbers["VERBOSE"]
     DEBUG = _level_numbers["DEBUG"]
     INFO = _level_numbers["INFO"]
+    STATUS = _level_numbers["STATUS"]
     WARNING = _level_numbers["WARNING"]
     ERROR = _level_numbers["ERROR"]
     CRITICAL = _level_numbers["CRITICAL"]
@@ -479,29 +521,184 @@ class Logger(logging.getLoggerClass()):
         cls,
         level=None,
     ) -> None:
-        """Set the configured level. **The single writer of the single configured level.**
+        """Set the class level (LR-31 layer 2), by name in any case or by number. **The single writer of the class level.**
 
-        P1.1 (cascor#573): ``cls._log_level`` is now read by BOTH the guard predicate
-        (``isEnabledFor`` -> ``get_level``) and the emit filter (``_log_at_level`` ->
-        ``_filter_by_level``). Before P1.1 this method wrote only the guard's copy while the emit
-        filter read ``_level_logger_name``, which was assigned once in the class body and never
-        written again -- so this method was a no-op for emission.
+        P1.1 (cascor#573) made one configured level, read by both the guard (``isEnabledFor``) and the emit filter
+        (``_log_at_level``). PLAN PR 2.1 keeps it one value: ``_log_level``, ``_level_logger_name`` and
+        ``_level_logger_config`` all read and write it (LR-23). ``None``, or a value that is not a cascor level, clears
+        the class setting, so the level resolves from ``JUNIPER_CASCOR_LOG_LEVEL``, ``JUNIPER_LOG_LEVEL`` and the
+        constant when next used, as an invalid level fell back to the default before. A number now sets that level; it
+        used to fall back to the default too, because the name lookup was keyed by name.
 
-        If a second configured-level attribute is ever added, it must be written HERE or not exist.
-        ``tests/unit/test_logger_level_state_reconciliation.py`` fails if the two paths diverge.
+        ``tests/unit/test_logger_level_state_reconciliation.py`` fails if the guard and the filter diverge.
         """
-        if cls._is_valid_level_name(level=level):
-            cls._log_level = level.upper() or _LOGGER_LOG_LEVEL_NAME
-        elif cls._is_valid_level_number(level=level):
-            cls._log_level = cls._get_level_name(level=level) or _LOGGER_LOG_LEVEL_NAME
-        else:
-            cls._log_level = _LOGGER_LOG_LEVEL_NAME
+        cls._set_class_setting("level", cls._resolve_level_number(level) if level is not None else None)
 
     @classmethod
     def get_level(
         cls,
     ) -> str:
-        return cls._log_level if hasattr(cls, "_log_level") else _LOGGER_LOG_LEVEL_NAME
+        """The name of the level the class filters at now: the class setting, else its resolution (LR-31 layers 3 to 8)."""
+        return cls._level_names_by_number[cls._setting("level")]
+
+    ####################################################################################################################################
+    # PLAN PR 2.1 (LR-20, LR-31, LR-32): class setters and getters for every logging parameter, resolved when used.
+    # The directory and file decide where ``_log_at_level`` writes now. The mode, format and console settings resolve
+    # the same way; PLAN PR 2.3 makes the sinks act on them.
+    @classmethod
+    def set_dir(cls, directory=None) -> None:
+        """Set the class log directory; ``None`` clears it, so ``JUNIPER_CASCOR_LOG_DIR``, ``JUNIPER_LOG_DIR`` or the context default decides."""
+        cls._set_class_setting("dir", cls._parse_dir(directory) if directory is not None else None)
+
+    @classmethod
+    def get_dir(cls) -> pathlib.Path:
+        """The directory the class writes its log file in now."""
+        return cls._setting("dir")
+
+    @classmethod
+    def set_file(cls, file_name=None) -> None:
+        """Set the class log file name, a bare name; ``None`` clears it, so ``JUNIPER_CASCOR_LOG_FILE``, ``JUNIPER_LOG_FILE`` or the constant decides."""
+        cls._set_class_setting("file", cls._parse_file(file_name) if file_name is not None else None)
+
+    @classmethod
+    def get_file(cls) -> str:
+        """The name of the file the class writes now."""
+        return cls._setting("file")
+
+    @classmethod
+    def set_mode(cls, mode=None) -> None:
+        """Set the class mode, ``custom`` or ``12factor``; ``None`` clears it."""
+        cls._set_class_setting("mode", cls._parse_mode(mode) if mode is not None else None)
+
+    @classmethod
+    def get_mode(cls) -> str:
+        """The mode the class is in now: ``custom``, or ``12factor`` (ruling C3's default under k8s, systemd or a container)."""
+        return cls._setting("mode")
+
+    @classmethod
+    def set_format(cls, log_format=None) -> None:
+        """Set the class record format, ``text`` or ``json``; ``None`` clears it."""
+        cls._set_class_setting("format", cls._parse_format(log_format) if log_format is not None else None)
+
+    @classmethod
+    def get_format(cls) -> str:
+        """The record format the class uses now."""
+        return cls._setting("format")
+
+    @classmethod
+    def set_console(cls, console=None) -> None:
+        """Turn the class console sink on or off (a bool, or a word such as ``on`` or ``false``); ``None`` clears it."""
+        cls._set_class_setting("console", cls._parse_console(console) if console is not None else None)
+
+    @classmethod
+    def get_console(cls) -> bool:
+        """Whether the class writes records to the console."""
+        return cls._setting("console")
+
+    @classmethod
+    def refresh_settings(cls) -> None:
+        """Re-read the environment at the next use. Class settings stay; only their resolution is redone."""
+        cls._resolved_settings.clear()
+
+    @classmethod
+    def _set_logging_file(cls, path=None) -> None:
+        # ``Logger._logging_file = path`` sets the class directory and file name together; deleting it clears both.
+        if path is None:
+            cls.set_dir(None)
+            cls.set_file(None)
+        else:
+            cls.set_dir(os.path.dirname(os.fspath(path)) or ".")
+            cls.set_file(os.path.basename(os.fspath(path)))
+
+    @classmethod
+    def _set_class_setting(cls, param, value) -> None:
+        if value is None:
+            cls._class_settings.pop(param, None)
+        else:
+            cls._class_settings[param] = value
+        cls._resolved_settings.clear()
+
+    @classmethod
+    def _setting(cls, param):
+        """The parameter's value now: memoised until a class setter or ``refresh_settings()`` (see ``_resolved_settings``)."""
+        try:
+            return cls._resolved_settings[param]
+        except KeyError:
+            value = cls._resolved_settings[param] = cls._resolve_setting(param)
+            return value
+
+    @classmethod
+    def _resolve_setting(cls, param):
+        # LR-31's layers through juniper-logging's resolver, so cascor reads the same variable names, in the same order,
+        # as every other Juniper logger. cascor has no logging config mapping yet: PLAN PR 2.3 passes its YAML's.
+        parse, constant, legacy_env = cls._setting_specs()[param]
+        try:
+            return resolve(param, app="cascor", class_value=cls._class_settings.get(param), app_constant=constant, legacy_env=legacy_env, parse=parse).value
+        except ValueError as exc:
+            # A bad value in the environment must not raise out of a logging call, nor be ignored silently (LR-15): say
+            # where it is, once per parameter and process, and use the constant.
+            if (os.getpid(), param) not in cls._settings_failure_reported:
+                cls._settings_failure_reported.add((os.getpid(), param))
+                print(f"juniper-cascor: ignoring the log {param} setting: {exc}; using {constant!r}", file=sys.stderr)
+            return parse(constant)
+
+    @classmethod
+    def _setting_specs(cls):
+        # param -> (parse, application constant, legacy variable names)
+        return {
+            "level": (cls._parse_level, _LOGGER_LOG_LEVEL_NAME_CONSTANT, ("CASCOR_LOG_LEVEL",)),
+            "dir": (cls._parse_dir, _LOGGER_LOG_DIR_CONSTANT, ()),
+            "file": (cls._parse_file, _LOGGER_LOG_FILE_NAME, ()),
+            "mode": (cls._parse_mode, default_mode(), ()),
+            "format": (cls._parse_format, "text", ()),
+            "console": (cls._parse_console, "true", ()),
+        }
+
+    @classmethod
+    def _parse_level(cls, value) -> int:
+        number = cls._resolve_level_number(value.strip() if isinstance(value, str) else value)
+        if number is None:
+            raise ValueError(f"unknown log level {value!r}; use one of {', '.join(cls._level_numbers)}")
+        return number
+
+    @staticmethod
+    def _parse_dir(value) -> pathlib.Path:
+        text = os.fspath(value).strip() if isinstance(value, (str, os.PathLike)) else None
+        if not text:
+            raise ValueError(f"{value!r} is not a directory")
+        return pathlib.Path(text).expanduser()
+
+    @staticmethod
+    def _parse_file(value) -> str:
+        text = str(value).strip()
+        if not text or os.sep in text or "/" in text:
+            raise ValueError(f"{value!r} is not a bare file name")
+        return text
+
+    @staticmethod
+    def _parse_mode(value) -> str:
+        text = str(value).strip().lower()
+        if text not in MODES:
+            raise ValueError(f"{value!r} is not one of {', '.join(MODES)}")
+        return text
+
+    @staticmethod
+    def _parse_format(value) -> str:
+        text = str(value).strip().lower()
+        if text not in FORMATS:
+            raise ValueError(f"{value!r} is not one of {', '.join(FORMATS)}")
+        return text
+
+    @staticmethod
+    def _parse_console(value) -> bool:
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off"):
+            return False
+        raise ValueError(f"{value!r} is not a boolean (true, false, on, off, yes, no, 1, 0)")
 
     ####################################################################################################################################
     @classmethod
@@ -576,7 +773,10 @@ class Logger(logging.getLoggerClass()):
         # were still discarded. A correct guard and a broken guard produced the same log, which is
         # why this is verified by probe (tests/unit/test_logger_level_state_reconciliation.py)
         # rather than by log inspection.
-        if cls._filter_by_level(level=level, log_level=cls._log_level):
+        # PLAN PR 2.1: the threshold is the class level resolved when used (``_setting``), the same value
+        # ``set_level`` writes and ``isEnabledFor`` reads.
+        level_number = cls._resolve_level_number(level)
+        if level_number is not None and level_number >= cls._setting("level"):
             # Lazy formatting: only interpolate %s args when the message passes the level filter
             if args:
                 message = message % args
@@ -666,6 +866,14 @@ class Logger(logging.getLoggerClass()):
         *args,
     ) -> None:
         cls._log_at_level(frame=cls._frm(), tsp=cls._tsp(), level=cls._level_info, message=message, args=args or None)
+
+    @classmethod
+    def status(
+        cls,
+        message=None,
+        *args,
+    ) -> None:
+        cls._log_at_level(frame=cls._frm(), tsp=cls._tsp(), level=cls._level_status, message=message, args=args or None)
 
     @classmethod
     def warning(
@@ -1150,10 +1358,10 @@ class Logger(logging.getLoggerClass()):
         # returns None for every invalid level -- the equivalence ``is_valid_level``'s own P1.1(c)
         # comment records at :376-379. The None -> NOTSET fallback below is therefore reached in
         # exactly the same cases as before.
-        configured_level = cls._resolve_level_number(cls.get_level())
-        if configured_level is None:
-            configured_level = logging.NOTSET
-        return level >= configured_level
+        #
+        # PLAN PR 2.1: the configured level is the class setting's memoised resolution, a number, so the guard is one
+        # dict lookup; ``get_level()`` would map it to a name and back.
+        return level >= cls._setting("level")
 
     ####################################################################################################################################
     # Define the Logger Class Public Update methods
