@@ -228,9 +228,9 @@ log_config/
 
 **Key Features**:
 
-- Extended log levels: TRACE (1), VERBOSE (5), FATAL (60)
+- Extended log levels: TRACE (1), VERBOSE (5), STATUS (22), AUDIT (25), FATAL (60)
 - Configurable via YAML or code
-- Environment variables: `JUNIPER_CASCOR_LOG_LEVEL` (the deprecated `CASCOR_LOG_LEVEL` still works) and `JUNIPER_CASCOR_LOG_DIR`; see `REFERENCE.md` § Logging Overhead
+- Settings resolve through eight layers, setters above `JUNIPER_CASCOR_LOG_<PARAM>` above `JUNIPER_LOG_<PARAM>` above the YAML above the constants; mode is `12factor` (stdout only) under systemd, Kubernetes or a container and `custom` (console plus `juniper_cascor.<pid>.log`) elsewhere. See `REFERENCE.md` § Logging settings and their precedence
 - A second, byte-gated copy ships in the `juniper-cascor-model` package
 - Performance logging helpers
 

@@ -67,6 +67,7 @@ from logging import addLevelName
 import yaml
 from juniper_logging import resolve, utc_timestamp
 from juniper_logging.configure import FORMATS, MODES, default_mode
+from juniper_logging.sinks import default_log_dir
 
 from cascor_constants.constants import (
     _LOGGER_CONTENT_FIELD_NAMES_CONSOLE,
@@ -114,6 +115,10 @@ from cascor_constants.constants import (
     _LOGGER_PREFIX_NAME,
 )
 from cascor_constants.constants_logging.constants_logging import _LOGGER_LOG_FILE_BACKUP_COUNT, _LOGGER_LOG_FILE_MAX_BYTES
+
+# PLAN PR 2.7 (LR-31 layer 8): juniper-logging's project defaults, below cascor's own constants. The directory and the
+# mode are juniper-logging's functions, read when resolved (default_log_dir, default_mode).
+_PROJECT_LOG_CONSTANTS = {"level": "INFO", "file": "juniper_cascor.{pid}.log", "format": "text", "console": "true"}
 
 
 ########################################################################################################################################
@@ -318,6 +323,9 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     # PLAN PR 2.3 (LR-31): what the logging YAML says, LR-31's application-config layer, below every environment
     # variable. ``Logger.__init__`` fills it from the YAML's ``juniper`` logger when it loads the file.
     _config_settings: dict = {}
+    # PLAN PR 2.7 (LR-31 layer 6): a project-wide logging config, as a mapping of parameter to value. cascor reads no
+    # project config file of its own; a host that has one sets this mapping (empty: the layer is unset).
+    _project_config_settings: dict = {}
     # PLAN PR 2.3 (LR-43, LR-44): this process's file sinks, one per file, and the PID they belong to. A forked child
     # inherits its parent's; the first record it writes finds the PID changed and starts its own.
     _file_sinks: dict = {}
@@ -740,11 +748,13 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
 
     @classmethod
     def _resolve_setting(cls, param):
-        # LR-31's layers through juniper-logging's resolver, so cascor reads the same variable names, in the same order,
-        # as every other Juniper logger. The logging YAML's level is the application-config layer (PLAN PR 2.3).
-        parse, constant, legacy_env = cls._setting_specs()[param]
+        # LR-31's eight layers through juniper-logging's resolver, so cascor reads the same variable names, in the same
+        # order, as every other Juniper logger. The logging YAML's level is the application-config layer (PLAN PR 2.3);
+        # the project config and constants are layers 6 and 8 (PLAN PR 2.7).
+        parse, app_constant, legacy_env, project_constant = cls._setting_specs()[param]
+        constant = app_constant if app_constant is not None else project_constant
         try:
-            return resolve(param, app="cascor", class_value=cls._class_settings.get(param), app_config=cls._config_settings, app_constant=constant, legacy_env=legacy_env, parse=parse).value
+            return resolve(param, app="cascor", class_value=cls._class_settings.get(param), app_config=cls._config_settings, project_config=cls._project_config_settings, app_constant=app_constant, project_constant=project_constant, legacy_env=legacy_env, parse=parse).value
         except ValueError as exc:
             # A bad value in the environment must not raise out of a logging call, nor be ignored silently (LR-15): say
             # where it is, once per parameter and process, and use the constant.
@@ -755,14 +765,16 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
 
     @classmethod
     def _setting_specs(cls):
-        # param -> (parse, application constant, legacy variable names)
+        # param -> (parse, application constant, legacy variable names, project constant). cascor's constants are the
+        # application layer (7); cascor has none for mode, format and console, so juniper-logging's project defaults
+        # (layer 8) decide those unless a higher layer is set.
         return {
-            "level": (cls._parse_level, _LOGGER_LOG_LEVEL_NAME_CONSTANT, ("CASCOR_LOG_LEVEL",)),
-            "dir": (cls._parse_dir, _LOGGER_LOG_DIR_CONSTANT, ()),
-            "file": (cls._parse_file, _LOGGER_LOG_FILE_NAME, ()),
-            "mode": (cls._parse_mode, default_mode(), ()),
-            "format": (cls._parse_format, "text", ()),
-            "console": (cls._parse_console, "true", ()),
+            "level": (cls._parse_level, _LOGGER_LOG_LEVEL_NAME_CONSTANT, ("CASCOR_LOG_LEVEL",), _PROJECT_LOG_CONSTANTS["level"]),
+            "dir": (cls._parse_dir, _LOGGER_LOG_DIR_CONSTANT, (), default_log_dir("juniper-cascor")),
+            "file": (cls._parse_file, _LOGGER_LOG_FILE_NAME, (), _PROJECT_LOG_CONSTANTS["file"]),
+            "mode": (cls._parse_mode, None, (), default_mode()),
+            "format": (cls._parse_format, None, (), _PROJECT_LOG_CONSTANTS["format"]),
+            "console": (cls._parse_console, None, (), _PROJECT_LOG_CONSTANTS["console"]),
         }
 
     @classmethod
