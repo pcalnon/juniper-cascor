@@ -307,6 +307,22 @@ class TestSequentialFallbackAndRemoteGate:
         legacy = sequential.call_args.args[0][0][2]
         assert legacy[6:] == (_PATIENCE, _CONVERGENCE, _SELECTION)
 
+    @pytest.mark.parametrize("selection, remote_used", [("best", False), ("last", True)])
+    def test_only_a_last_pool_is_sent_to_remote_workers(self, selection, remote_used):
+        """Workers that advertise no rules predate the setting and keep their candidates' last weights, so any other pool, the default "best" included, trains locally."""
+        net = self._network()
+        net.candidate_weight_selection = selection
+        x, y, residual = _tensors()
+        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection=selection)) for i in range(3)]
+        net._task_distributor = MagicMock(remote_worker_count=2)
+        net._task_distributor.remote_worker_capabilities.return_value = [{}, {}]
+        net._task_distributor.distribute_and_collect.return_value = ["remote-path"]
+        with patch.object(net, "_execute_parallel_training", return_value=["local"]) as parallel:
+            results = net._execute_candidate_training(tasks, 2, candidate_input=x, y=y, residual_error=residual)
+        assert net._task_distributor.distribute_and_collect.called is remote_used
+        assert results == (["remote-path"] if remote_used else ["local"])
+        assert parallel.called is not remote_used
+
     @pytest.mark.parametrize(
         "selection, advertised, remote_used",
         [
