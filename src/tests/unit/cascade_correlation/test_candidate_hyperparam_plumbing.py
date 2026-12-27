@@ -71,12 +71,17 @@ def _tensors(rows=10, cols=2):
     return torch.randn(rows, cols), torch.randn(rows, cols), torch.randn(rows, cols)
 
 
-def _legacy_tuple(x, y, residual, *, with_controls, with_selection=False, selection=_SELECTION):
+def _legacy_tuple(x, y, residual, *, with_controls, with_selection=False, selection=_SELECTION, controls=(_PATIENCE, _CONVERGENCE)):
     """Build a training_inputs tuple in the 9-, 8- or pre-fix 6-element shape."""
     base = (x, 3, y, residual, 0.01, 10)
     if not with_controls:
         return base
-    return base + (_PATIENCE, _CONVERGENCE) + ((selection,) if with_selection else ())
+    return base + tuple(controls) + ((selection,) if with_selection else ())
+
+
+# A pool whose early-stopping controls are the unit's defaults, which a worker that predates the controls applies anyway
+# (design note §11.7), so the weight-selection gate is tested on its own.
+_UNIT_DEFAULT_CONTROLS = (_CANDIDATE_UNIT_PATIENCE, _CANDIDATE_UNIT_CONVERGENCE_THRESHOLD)
 
 
 class TestGenerateCandidateTasksCarriesControls:
@@ -313,7 +318,7 @@ class TestSequentialFallbackAndRemoteGate:
         net = self._network()
         net.candidate_weight_selection = selection
         x, y, residual = _tensors()
-        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection=selection)) for i in range(3)]
+        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection=selection, controls=_UNIT_DEFAULT_CONTROLS)) for i in range(3)]
         net._task_distributor = MagicMock(remote_worker_count=2)
         net._task_distributor.remote_worker_capabilities.return_value = [{}, {}]
         net._task_distributor.distribute_and_collect.return_value = ["remote-path"]
@@ -339,9 +344,33 @@ class TestSequentialFallbackAndRemoteGate:
         net = self._network()
         net.candidate_weight_selection = "last" if selection == "best" else "best"  # the gate reads the pool's tasks, not the network
         x, y, residual = _tensors()
-        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection=selection)) for i in range(3)]
+        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection=selection, controls=_UNIT_DEFAULT_CONTROLS)) for i in range(3)]
         net._task_distributor = MagicMock(remote_worker_count=2)
         net._task_distributor.remote_worker_capabilities.return_value = [{} if a is None else {"candidate_weight_selection": a} for a in advertised]
+        net._task_distributor.distribute_and_collect.return_value = ["remote-path"]
+        with patch.object(net, "_execute_parallel_training", return_value=["local"]) as parallel:
+            results = net._execute_candidate_training(tasks, 2, candidate_input=x, y=y, residual_error=residual)
+        assert net._task_distributor.distribute_and_collect.called is remote_used
+        assert results == (["remote-path"] if remote_used else ["local"])
+        assert parallel.called is not remote_used
+
+    @pytest.mark.parametrize(
+        "controls, advertised, remote_used",
+        [
+            (_UNIT_DEFAULT_CONTROLS, [None, None], True),  # workers that predate the controls apply the defaults anyway
+            ((_PATIENCE, _CONVERGENCE), [None, None], False),  # they would train this pool with the defaults
+            ((_PATIENCE, _CONVERGENCE), [["candidate_patience", "candidate_convergence_threshold"]] * 2, True),
+            ((_PATIENCE, _CONVERGENCE), [["candidate_patience", "candidate_convergence_threshold"], ["candidate_patience"]], False),
+            ((_CANDIDATE_UNIT_PATIENCE, _CONVERGENCE), [["candidate_patience", "candidate_convergence_threshold"], None], False),  # one control off its default is enough
+        ],
+    )
+    def test_a_pool_goes_remote_only_when_every_worker_applies_its_controls(self, controls, advertised, remote_used):
+        """A pool whose patience or convergence threshold is not the unit's default stays local unless every worker applies both (design note §11.7)."""
+        net = self._network()
+        x, y, residual = _tensors()
+        tasks = [(i, _candidate_data(), _legacy_tuple(x, y, residual, with_controls=True, with_selection=True, selection="last", controls=controls)) for i in range(3)]
+        net._task_distributor = MagicMock(remote_worker_count=2)
+        net._task_distributor.remote_worker_capabilities.return_value = [{} if a is None else {"candidate_controls": a} for a in advertised]
         net._task_distributor.distribute_and_collect.return_value = ["remote-path"]
         with patch.object(net, "_execute_parallel_training", return_value=["local"]) as parallel:
             results = net._execute_candidate_training(tasks, 2, candidate_input=x, y=y, residual_error=residual)

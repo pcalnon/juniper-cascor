@@ -318,6 +318,37 @@ class TestRemoteDispatchCandidateIdMapping:
         assert result.candidate.candidate_index == 6
 
     @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "pool, reported, kept",
+        [
+            ({}, {}, True),  # a pool on the unit's defaults, a worker that reports none: its unit used the defaults
+            ({"candidate_patience": 7, "candidate_convergence_threshold": 0.25}, {"candidate_patience": 7, "candidate_convergence_threshold": 0.25}, True),
+            ({"candidate_patience": 7, "candidate_convergence_threshold": 0.25}, {}, False),  # a worker that ignored them
+            ({"candidate_patience": 7, "candidate_convergence_threshold": 0.25}, {"candidate_patience": 7, "candidate_convergence_threshold": 0.001}, False),
+        ],
+    )
+    def test_a_result_trained_with_other_controls_is_refused(self, pool, reported, kept):
+        """The worker is sent the pool's patience and convergence threshold, and a result reporting others, or none for a
+        pool off the defaults, is dropped for the distributor to retrain locally (design note §11.7)."""
+        import dataclasses
+
+        import torch
+
+        net = _make_network()
+        tasks = self._make_tasks([3])
+        tasks[0][2].update(pool)
+        coord = mock.MagicMock()
+        coord.collect_results.return_value = [dataclasses.replace(self._make_result(3), **reported)]
+        net._worker_coordinator = coord
+
+        results = net._dispatch_to_remote_workers(tasks, torch.zeros((4, 2)), torch.zeros((4, 2)), torch.zeros((4, 2)))
+
+        _round_id, sent_specs, _tensors = coord.submit_tasks.call_args.args
+        sent = sent_specs[0]["training_params"]
+        assert (sent["candidate_patience"], sent["candidate_convergence_threshold"]) == (pool.get("candidate_patience", 50), pool.get("candidate_convergence_threshold", 0.001))
+        assert [r.candidate_id for r in results] == ([3] if kept else [])
+
+    @pytest.mark.unit
     def test_global_candidate_ids_do_not_crash_conversion(self):
         """Remote results whose global id >= len(task_specs) must convert cleanly.
 
