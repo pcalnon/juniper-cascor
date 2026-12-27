@@ -1401,11 +1401,17 @@ class CascadeCorrelationNetwork:
             norm_output = torch.tensor(tr.tensors["norm_output"], dtype=torch.float32) if "norm_output" in tr.tensors else None
             norm_error = torch.tensor(tr.tensors["norm_error"], dtype=torch.float32) if "norm_error" in tr.tensors else None
 
-            # Create a CandidateUnit from the result data
+            # Create a CandidateUnit from the result data. It carries the task's identity and the correlation the
+            # worker trained it to, as a locally trained unit does: grow_network compares the pool's best unit's
+            # get_correlation() with the threshold and add_unit records it, so a remote winner left at the
+            # constructor's 0.0 ended growth as "below_threshold".
             candidate = CandidateUnit(
                 CandidateUnit__input_size=spec["candidate_data"]["input_size"],
                 CandidateUnit__activation_function_name=tr.activation_name,
+                CandidateUnit__uuid=spec["candidate_data"]["candidate_uuid"],
+                CandidateUnit__candidate_index=spec["candidate_index"],
             )
+            candidate.set_correlation(float(tr.correlation))
             if weights is not None:
                 candidate.weights = nn.Parameter(weights)
             if bias is not None:
