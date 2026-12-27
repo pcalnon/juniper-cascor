@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
 ### Changed
 
 - **LR-31's eight layers decide every logging setting, and a test checks the whole table, against the built wheel
