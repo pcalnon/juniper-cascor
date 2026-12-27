@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
 ### Changed
 
 - **`CandidateUnit` can keep each candidate's best epoch** (`CandidateUnit__weight_selection`, from juniper-cascor's
