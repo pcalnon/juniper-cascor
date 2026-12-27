@@ -24,6 +24,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Two logging modes, and one log file per process with one rotation owner** (juniper-ml logging plan PR 2.3;
+  LR-02, LR-07, LR-31, LR-37, LR-43, LR-44). `JUNIPER_CASCOR_LOG_MODE` (or `JUNIPER_LOG_MODE`) chooses; the default is
+  `12factor` under systemd, Kubernetes or a container and `custom` elsewhere.
+  - **12-factor mode writes stdout only and opens no file.** The class path prints as before, the `juniper` logger's
+    file handler is removed, and the service's console moves to stdout with no file handler.
+  - **Custom mode writes one file per process, `juniper_cascor.<pid>.log`** (was one `juniper_cascor.log` that every
+    process appended to), rotated as `juniper_cascor.<pid>.log.1` and so on, 10 MB by 5 files. The class path, the
+    `juniper` logger and the service's root logger all write it through one `RotatingFileHandler`, the only one that
+    rotates it; the YAML path and the service install `log_config.logger.logger.ProcessFileHandler`, which hands its
+    formatted lines to it. A forked child writes its own file. `{pid}` in `JUNIPER_CASCOR_LOG_FILE` is replaced with
+    the process ID.
+  - **`JUNIPER_CASCOR_LOG_LEVEL` outranks the logging YAML.** The YAML's `juniper` level (INFO) is now only the
+    default below every logging variable, and its handlers carry no level (they filtered the console at ERROR and the
+    file at DEBUG), so a VERBOSE record reaches the file at TRACE and both modes deliver the same records. The
+    `juniper` logger follows the class level, including `Logger.set_level`. Records from the `juniper` logger now
+    reach stdout at every level it admits, not only ERROR and above.
+  - **The logging YAML moved to `src/log_config/logging_config.yaml` and ships with the package**, so an installed
+    copy and the image read it; `conf/` was in neither, and they fell back to basic logging. The unread
+    `conf/logging_config-CANOPY.yaml` is deleted.
+  - The YAML path's file handler follows the class directory and file (`JUNIPER_CASCOR_LOG_DIR`, `Logger.set_dir`);
+    the `log_file_path` and `log_file_name` passed to `Logger` or `LogConfig` no longer decide where it writes.
+  - **The service and the engine share one resolution (LR-35, LR-36).** `configure_logging` sets the class level and
+    format from a `log_level` or `log_format` the service's settings were given (init, experiment YAML, environment
+    or `.env`), and otherwise resolves them as the engine does, `JUNIPER_LOG_LEVEL` included. The root keeps every
+    cascor level's number: VERBOSE and TRACE no longer collapse to INFO, and an unknown level name raises
+    `ValueError` at startup instead of becoming INFO.
+
 - **Each `CandidateUnit` has its own logger** (juniper-ml logging plan PR 2.2; LR-21, LR-86). A unit binds
   `Logger.bind("candidate_unit", level=...)`, a `BoundLogger` whose emit methods and `isEnabledFor` read the unit's own
   level, and whose directory, file, mode, format and console settings fall back to the class's when unset. Building a

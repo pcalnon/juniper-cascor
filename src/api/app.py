@@ -310,7 +310,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan handler for startup/shutdown."""
     settings: Settings = app.state.settings
 
-    configure_logging(settings.log_level, settings.log_format, "juniper-cascor")
+    # PLAN PR 2.3 (LR-35): a level or format the settings were given (init, experiment YAML, environment or .env) is
+    # the class Logger's setting; one they only defaulted resolves as the engine's does (JUNIPER_LOG_LEVEL included).
+    explicit = settings.model_fields_set
+    configure_logging(settings.log_level if "log_level" in explicit else None, settings.log_format if "log_format" in explicit else None, "juniper-cascor")
 
     # SEC-F22 / D2 — refuse to start on a non-loopback bind without a bind
     # attestation (loopback-only host publish OR fronting authenticating

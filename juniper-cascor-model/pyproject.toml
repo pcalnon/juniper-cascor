@@ -68,6 +68,10 @@ include = [
 ]
 exclude = ["tests*", "images*"]
 
+# PLAN PR 2.3 (LR-37): the logging YAML the logger reads ships with the code that reads it.
+[tool.setuptools.package-data]
+log_config = ["logging_config.yaml"]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from api.observability import UNMATCHED_ENDPOINT_LABEL, JuniperJsonFormatter, PrometheusMiddleware, RequestIdMiddleware, configure_logging, configure_sentry, get_prometheus_app, record_training_epoch, request_id_var, set_build_info, set_training_loss
+from log_config.logger.logger import Logger
 
 
 @pytest.mark.unit
@@ -82,11 +83,20 @@ class TestConfigureLogging:
         root = logging.getLogger()
         for handler in root.handlers[:]:
             root.removeHandler(handler)
+        # PLAN PR 2.3: the file handler is custom mode's; 12-factor mode (this host's default under systemd) has none.
+        Logger.set_mode("custom")
+
+    def teardown_method(self):
+        # configure_logging makes a given level and format the class Logger's settings (LR-35); clear them so they do
+        # not leak into the next test in this worker.
+        Logger.set_level(None)
+        Logger.set_format(None)
+        Logger.set_mode(None)
 
     def test_text_mode_uses_standard_formatter(self):
         configure_logging("INFO", "text", "test-service")
         root = logging.getLogger()
-        assert len(root.handlers) == 2  # StreamHandler + RotatingFileHandler
+        assert len(root.handlers) == 2  # StreamHandler + ProcessFileHandler
         stream_handlers = [h for h in root.handlers if isinstance(h, logging.StreamHandler) and type(h) is logging.StreamHandler]
         assert len(stream_handlers) == 1
         assert not isinstance(stream_handlers[0].formatter, JuniperJsonFormatter)
@@ -94,7 +104,7 @@ class TestConfigureLogging:
     def test_json_mode_uses_json_formatter(self):
         configure_logging("INFO", "json", "test-service")
         root = logging.getLogger()
-        assert len(root.handlers) == 2  # StreamHandler + RotatingFileHandler
+        assert len(root.handlers) == 2  # StreamHandler + ProcessFileHandler
         stream_handlers = [h for h in root.handlers if isinstance(h, logging.StreamHandler) and type(h) is logging.StreamHandler]
         assert len(stream_handlers) == 1
         assert isinstance(stream_handlers[0].formatter, JuniperJsonFormatter)
@@ -111,7 +121,7 @@ class TestConfigureLogging:
         stream_handlers_before = [h for h in root.handlers if isinstance(h, logging.StreamHandler) and type(h) is logging.StreamHandler]
         assert len(stream_handlers_before) == 2
         configure_logging("INFO", "text", "test-service")
-        # configure_logging removes all handlers and adds StreamHandler + RotatingFileHandler
+        # configure_logging removes all handlers and adds StreamHandler + ProcessFileHandler
         assert len(root.handlers) == 2
 
 

@@ -19,7 +19,7 @@
     ],
     "formatter_string_console": "[%(filename)s: %(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
     "formatter_string_file": "[%(filename)s: %(function)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
-    "log_file_name": "juniper_cascor.log"
+    "log_file_name": "juniper_cascor.{pid}.log"
   },
   "path_b_installed": {
     "handlers": [
@@ -27,18 +27,22 @@
         "class": "logging.StreamHandler",
         "datefmt": "%y-%m-%d %H:%M:%S",
         "format": "[%(filename)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
-        "level": "ERROR",
+        "level": "NOTSET",
         "stream": "stdout"
       },
       {
-        "class": "logging.FileHandler",
+        "class": "log_config.logger.logger.ProcessFileHandler",
         "datefmt": "%Y-%m-%d %H:%M:%S",
-        "filename": "juniper_cascor.log",
         "format": "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
-        "level": "DEBUG"
+        "level": "NOTSET",
+        "sink": {
+          "backupCount": 5,
+          "class": "log_config.logger.logger._FileSink",
+          "maxBytes": 10485760
+        }
       }
     ],
-    "level": "INFO",
+    "level": "TRACE",
     "logger": "juniper",
     "propagate": false
   },
@@ -58,7 +62,6 @@
       "handler_console": {
         "class": "logging.StreamHandler",
         "formatter": "formatter_console",
-        "level": "ERROR",
         "stream": "ext://sys.stdout"
       },
       "handler_file": {
@@ -66,7 +69,6 @@
         "encoding": "utf-8",
         "filename": "juniper_cascor.log",
         "formatter": "formatter_file",
-        "level": "DEBUG",
         "mode": "a"
       }
     },
@@ -95,17 +97,19 @@
         "class": "logging.StreamHandler",
         "datefmt": null,
         "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        "level": "INFO",
+        "level": "NOTSET",
         "stream": "stderr"
       },
       {
-        "backupCount": 5,
-        "class": "logging.handlers.RotatingFileHandler",
+        "class": "log_config.logger.logger.ProcessFileHandler",
         "datefmt": null,
-        "filename": "juniper_cascor.log",
         "format": "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
-        "level": "DEBUG",
-        "maxBytes": 10485760
+        "level": "NOTSET",
+        "sink": {
+          "backupCount": 5,
+          "class": "log_config.logger.logger._FileSink",
+          "maxBytes": 10485760
+        }
       }
     ],
     "root_level": "INFO"

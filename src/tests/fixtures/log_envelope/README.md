@@ -10,7 +10,7 @@ A test in juniper-ml cannot fail a cascor PR, so the contract lives here.
 
 ## What a record looks like, per writer (observed, not documented)
 
-Three writers share `logs/juniper_cascor.log`. The shapes below were measured on real captures
+Three writers share one file per process, `logs/juniper_cascor.<pid>.log` (until PR 2.3 of juniper-ml's logging plan, one `logs/juniper_cascor.log` for every process). The shapes below were measured on real captures
 (`reference_*.txt`), and they correct the design documents in one respect: **Path B is second
 resolution; the millisecond records are Path C**.
 
@@ -18,7 +18,7 @@ resolution; the millisecond records are Path C**.
 | --- | --- | --- | --- |
 | `A_FILE` | Path A, the classmethod `Logger` | `+[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | file sink |
 | `A_CONSOLE` | Path A | `+[f.py: LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | stdout (redirected to `juniper-cascor.log` / `direct_cli.log` by the juniper-ml launchers) |
-| `STD_FILE_S` | Path B, `logging.getLogger("juniper")` via `conf/logging_config.yaml` | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | file sink |
+| `STD_FILE_S` | Path B, `logging.getLogger("juniper")` via `log_config/logging_config.yaml` | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | file sink |
 | `STD_FILE_MS` | Path C, `api/observability.configure_logging` (RotatingFileHandler, no `datefmt`) | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg` | file sink (service only) |
 | `STD_CONSOLE` | Path B console handler, ERROR and above | `[f.py:LINE] (YY-MM-DD HH:MM:SS) [LEVEL] msg` — two-digit year | stdout |
 
@@ -29,15 +29,13 @@ resolution; the millisecond records are Path C**.
   `train_candidates: Executing candidate training with N processes` and `Completed solving
   SpiralProblem instance` land in the file sink with no `+`. The candidate-worker markers
   (`CandidateUnit: train: ...`) are Path A.
-- `conf/logging_config-CANOPY.yaml` carries a fourth copy of the prefix. **No loader reads it** at
-  the time of writing (`git grep` finds it named only in `notes/history/`), so it is deliberately
-  not pinned. If something starts loading it, pin it.
+- `conf/logging_config-CANOPY.yaml`, which no loader read, was deleted by PR 2.3 of juniper-ml's logging plan (LR-37).
 
 ## Files
 
 | file | what | produced by |
 | --- | --- | --- |
-| `envelope_golden.json` | Path A formatter constants and date format; the whole parsed `conf/logging_config.yaml`; the handlers Path B and Path C actually INSTALL (formats, `datefmt`, levels, file name, rotation); the shapes each reference capture carries | this test under `LOG_ENVELOPE_CAPTURE=1` |
+| `envelope_golden.json` | Path A formatter constants and date format; the whole parsed `log_config/logging_config.yaml`; the handlers Path B and Path C actually INSTALL (formats, `datefmt`, levels, file name, rotation); the shapes each reference capture carries | this test under `LOG_ENVELOPE_CAPTURE=1` |
 | `marker_inventory.json` | 35 message markers juniper-ml anchors on: their literal fragments (in order), the file that emits each, the level a consumer can rely on, and every consumer by path | juniper-ml `util/ad-hoc/2026-09-22_p04_log_marker_census.py --emit-inventory` |
 | `reference_*.txt` | excerpts of four REAL sinks: the P0.1 corpus run (direct CLI, cascor `8065ca0f`) file and stdout, and a 2026-09-01 service run's file and stdout | juniper-ml `util/ad-hoc/2026-09-22_p04_reference_capture_excerpt.py` |
 | `reference_captures.json` | provenance for each excerpt: source path, size, sha256, cascor revision (or `null` where the run did not record one), and the source line numbers kept | the same script |

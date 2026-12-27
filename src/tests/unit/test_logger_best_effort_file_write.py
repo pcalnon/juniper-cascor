@@ -38,13 +38,13 @@ import log_config.logger.logger as m
 from log_config.logger.logger import Logger
 from log_config.log_config import LogConfig
 from api.observability import configure_logging
-from logging.handlers import RotatingFileHandler
 print("LOGGER_FILE", m.__file__)
 Logger.set_level("INFO")
 Logger.info("best-effort-record-1")
 LogConfig()
 configure_logging("INFO", "text")
 Logger.info("best-effort-record-2")
+logging.getLogger("best_effort.service").warning("best-effort-record-3")
 print("FILE_HANDLERS", sum(isinstance(h, logging.FileHandler) for h in logging.getLogger().handlers))
 """
 
@@ -57,7 +57,7 @@ def test_read_only_log_directory_neither_raises_nor_loses_console_records(tmp_pa
     log_dir.mkdir()
     log_dir.chmod(0o555)
     try:
-        env = {**os.environ, "JUNIPER_CASCOR_LOG_DIR": str(log_dir), "PYTHONPATH": str(SRC)}
+        env = {**os.environ, "JUNIPER_CASCOR_LOG_DIR": str(log_dir), "JUNIPER_CASCOR_LOG_MODE": "custom", "PYTHONPATH": str(SRC)}
         proc = subprocess.run([sys.executable, "-c", CHILD], env=env, capture_output=True, text=True, timeout=300)  # nosec B603
     finally:
         log_dir.chmod(0o755)
@@ -67,5 +67,8 @@ def test_read_only_log_directory_neither_raises_nor_loses_console_records(tmp_pa
     assert "best-effort-record-1" in proc.stdout
     assert "best-effort-record-2" in proc.stdout
     assert proc.stderr.count(NOTICE) == 1, proc.stderr
+    # PLAN PR 2.3: no handler opens a file of its own; the service's records reach the process's one sink, which
+    # fails like the class path's, under the same single notice, while the console keeps them.
+    assert "best-effort-record-3" in proc.stderr
     assert "FILE_HANDLERS 0" in proc.stdout
     assert list(log_dir.iterdir()) == []

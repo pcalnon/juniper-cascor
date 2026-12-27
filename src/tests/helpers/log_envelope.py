@@ -22,7 +22,7 @@ which writer carries milliseconds; see ``fixtures/log_envelope/README.md``)::
     A_FILE       +[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg      Path A, file sink
     A_CONSOLE    +[f.py: LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg           Path A, stdout sink
     STD_FILE_S   [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg       Path B (dictConfig FileHandler)
-    STD_FILE_MS  [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg   Path C (api/observability RotatingFileHandler)
+    STD_FILE_MS  [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg   Path C (api/observability, its file formatter)
     STD_CONSOLE  [f.py:LINE] (YY-MM-DD HH:MM:SS) [LEVEL] msg               Path B console handler (ERROR+, stdout)
 
 Path A (the custom classmethod ``Logger``) is ~98 % of all records and the only writer that
@@ -48,7 +48,7 @@ SHAPES: dict[str, re.Pattern[str]] = {
     "A_CONSOLE": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
     "STD_FILE_S": re.compile(rf"^\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
     "STD_FILE_MS": re.compile(rf"^\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_SECONDS},\d{{3}})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
-    # conf/logging_config.yaml ``formatter_console``: no space after the colon, no function name,
+    # log_config/logging_config.yaml ``formatter_console``: no space after the colon, no function name,
     # and a TWO-digit year (``%y``). Path B's ERROR-and-above records reach stdout in this shape.
     "STD_CONSOLE": re.compile(rf"^\[(?P<file>{_FILE}):(?P<line>\d+)\] \((?P<ts>\d{{2}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}}:\d{{2}})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
 }

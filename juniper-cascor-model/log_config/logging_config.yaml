@@ -6,7 +6,7 @@
 # Version:       1.3.1 (0.7.3)
 #
 # Date Created:  2025-06-11
-# Last Modified: 2026-01-12
+# Last Modified: 2026-12-27
 #
 # License:       MIT License
 # Copyright:     Copyright (c) 2024, 2025, 2026 Paul Calnon
@@ -19,8 +19,14 @@
 # Notes:
 #    - This file is used to configure the logging for the Cascade Correlation Neural Network with N-Spiral Dataset Generator.
 #    - It defines formatters, handlers, loggers, and the root logger.
-#    - The logging levels can be adjusted as needed (e.g., TRACE, DEBUG, INFO).
-#    - The file paths for the log files can be modified to suit your directory structure.
+#    - PLAN PR 2.3 (juniper-ml logging plan): this file ships inside the log_config package, so the wheel and the
+#      image carry it (LR-37). The code applies it through Logger._apply_class_settings_to_yaml:
+#        * the `juniper` level below is LR-31's application-config layer: JUNIPER_CASCOR_LOG_LEVEL,
+#          JUNIPER_LOG_LEVEL and CASCOR_LOG_LEVEL outrank it, and the logger filters at the resolved level;
+#        * handlers carry no level: the logger level decides, so both modes deliver the same records (LR-07);
+#        * handler_file writes this process's file, juniper_cascor.<pid>.log in the resolved directory, through
+#          ProcessFileHandler, the one rotation owner (LR-43, LR-44); its filename here is not used. In 12-factor
+#          mode it is removed and only stdout is written (LR-02).
 #    - The logging configuration is designed to be flexible and can be extended or modified as needed.
 #    - The logging configuration is loaded using the `logging.config.dictConfig` method in Python's logging module.
 #    - The `TRACE` level is used for detailed debugging information, while `DEBUG`, `INFO`, and other levels can be used for less verbose logging.
@@ -49,26 +55,10 @@ formatters:
 handlers:
   handler_console:
     class: logging.StreamHandler
-    # level: TRACE
-    # level: VERBOSE
-    # level: DEBUG
-    # level: INFO
-    # level: WARNING
-    level: ERROR
-    # level: CRITICAL
-    # level: FATAL
     formatter: formatter_console
     stream: ext://sys.stdout
   handler_file:
     class: logging.FileHandler
-    # level: TRACE
-    # level: VERBOSE
-    level: DEBUG
-    # level: INFO
-    # level: WARNING
-    # level: ERROR
-    # level: CRITICAL
-    # level: FATAL
     formatter: formatter_file
     # filename: logs/dynamic_nn.log
     # filename: ~/Development/python/juniper/src/prototypes/cascor/logs/juniper_cascor.log
