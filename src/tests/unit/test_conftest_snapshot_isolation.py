@@ -17,6 +17,8 @@ ordering is the fragile part, so it is pinned here directly.
 """
 
 import os
+import subprocess  # nosec B404 - runs a child pytest with a fixed argv, never a shell
+import sys
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,39 @@ class TestSnapshotRedirect:
 
         after = len(list(SHARED_ARCHIVE.glob("*.h5"))) if SHARED_ARCHIVE.is_dir() else 0
         assert after == before, f"training added {after - before} snapshot(s) to the shared archive at {SHARED_ARCHIVE}"
+
+
+def _child_session(tmp_path: Path, snapshots_dir: str | None) -> subprocess.CompletedProcess:
+    """Run one quick test of this file in a child pytest that loads the real conftest, with TMPDIR at tmp_path."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "COV_CORE_", "COVERAGE_")) and k != "JUNIPER_CASCOR_SNAPSHOTS_DIR"}
+    env["TMPDIR"] = str(tmp_path)
+    if snapshots_dir is not None:
+        env["JUNIPER_CASCOR_SNAPSHOTS_DIR"] = snapshots_dir
+    target = f"{Path(__file__).resolve()}::TestSnapshotRedirect::test_override_is_set_for_the_session"
+    argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:xdist", "-q", target]
+    return subprocess.run(argv, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=300)  # nosec B603 - fixed argv, no shell
+
+
+class TestSessionSnapshotDirIsRemoved:
+    """The directory conftest creates must not outlive the session.
+
+    Nothing removed it until 2026-12-26, and sessions point TMPDIR at juniper-ml's tmp/,
+    where 4,360 ``cascor-test-snapshots-*`` directories had piled up.
+    """
+
+    def test_the_created_directory_is_gone_after_the_session(self, tmp_path):
+        result = _child_session(tmp_path, None)
+        assert result.returncode == 0, result.stdout + result.stderr
+        left = sorted(p.name for p in tmp_path.glob("cascor-test-snapshots-*"))
+        assert left == [], f"the session left its snapshot directory behind: {left}"
+
+    def test_a_directory_the_caller_chose_is_kept(self, tmp_path):
+        chosen = tmp_path / "chosen-snapshots"
+        chosen.mkdir()
+        (chosen / "keep.h5").write_bytes(b"")
+        result = _child_session(tmp_path, str(chosen))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (chosen / "keep.h5").is_file(), "the session deleted a snapshot directory it did not create"
 
 
 class TestConftestOrdering:

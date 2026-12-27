@@ -102,10 +102,17 @@ if "CASCOR_LOG_LEVEL" not in os.environ:
 #
 # An explicit JUNIPER_CASCOR_SNAPSHOTS_DIR from the caller is honoured, so a
 # deliberate run against a chosen root still works.
+#
+# The directory this block creates is removed in pytest_unconfigure. Until
+# 2026-12-26 nothing removed it: sessions point TMPDIR at juniper-ml's tmp/,
+# where 4,360 of them had piled up. Only the process that created it removes
+# it; xdist workers inherit the variable and leave the directory alone.
+_OWNED_SNAPSHOTS_DIR = None
 if "JUNIPER_CASCOR_SNAPSHOTS_DIR" not in os.environ:
     import tempfile
 
-    os.environ["JUNIPER_CASCOR_SNAPSHOTS_DIR"] = tempfile.mkdtemp(prefix="cascor-test-snapshots-")
+    _OWNED_SNAPSHOTS_DIR = tempfile.mkdtemp(prefix="cascor-test-snapshots-")
+    os.environ["JUNIPER_CASCOR_SNAPSHOTS_DIR"] = _OWNED_SNAPSHOTS_DIR
 
 # from typing import Tuple, Dict, Any, Optional
 from typing import Dict, Tuple
@@ -1020,6 +1027,13 @@ def pytest_unconfigure(config):
     # Always reap multiprocessing children before we lose the chance.
     # Cheap when there are none; essential when there are.
     _reap_multiprocessing_children()
+
+    # Remove the session's snapshot directory here, not in atexit: the forced
+    # exit below skips atexit handlers.
+    if _OWNED_SNAPSHOTS_DIR is not None:
+        import shutil
+
+        shutil.rmtree(_OWNED_SNAPSHOTS_DIR, ignore_errors=True)
 
     # If non-daemon threads are still alive (e.g. training threads from
     # API integration tests), force immediate process exit.
