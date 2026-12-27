@@ -116,3 +116,17 @@ def test_an_unknown_level_variable_never_raises_from_a_log_call(private_logger, 
     captured = capsys.readouterr()
     assert "marker-info" in captured.out
     assert "JUNIPER_CASCOR_LOG_LEVEL" in captured.err and "LOUD" in captured.err
+
+
+def test_setters_parse_their_values_and_refuse_bad_ones(private_logger, monkeypatch):
+    private_logger.set_format("JSON")
+    private_logger.set_console("off")
+    assert (private_logger.get_format(), private_logger.get_console()) == ("json", False)
+    private_logger.set_console(True)
+    assert private_logger.get_console() is True
+    for setter, bad in ((private_logger.set_mode, "syslog"), (private_logger.set_format, "xml"), (private_logger.set_console, "maybe"), (private_logger.set_dir, "  ")):
+        with pytest.raises(ValueError):
+            setter(bad)
+    monkeypatch.setenv("JUNIPER_CASCOR_LOG_CONSOLE", "0")
+    private_logger.set_console(None)
+    assert private_logger.get_console() is False
