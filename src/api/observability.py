@@ -87,6 +87,7 @@ def configure_logging(log_level: str | None = None, log_format: str | None = Non
     In 12-factor mode records go to stdout only and no file is opened (LR-02, ruling C8). In custom mode the console is
     stderr, as before, and the file is the class Logger's file for this process, written through ``ProcessFileHandler``,
     so the service, the engine's class path and its YAML path share one file and one rotation owner (LR-43, LR-44).
+    Text records carry the ISO 8601 UTC stamp with milliseconds, as every cascor writer does (PLAN PR 2.5).
     JSON (``log_format='json'``) applies to the console; the file keeps the text shape. The shared lib's
     :func:`juniper_observability.configure_logging` is not called: it has no notion of cascor's file.
 
@@ -95,7 +96,7 @@ def configure_logging(log_level: str | None = None, log_format: str | None = Non
         log_format: ``"json"`` for structured JSON, any other value for plain text, or ``None`` to resolve it.
         service_name: Service name included in JSON log entries.
     """
-    from log_config.logger.logger import Logger, ProcessFileHandler
+    from log_config.logger.logger import Logger, ProcessFileHandler, UtcFormatter
 
     Logger.refresh_settings()
     if log_level is not None:
@@ -114,13 +115,13 @@ def configure_logging(log_level: str | None = None, log_format: str | None = Non
     if Logger.get_format() == LOG_FORMAT_JSON:
         console_handler.setFormatter(JuniperJsonFormatter(service=service_name))
     else:
-        console_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+        console_handler.setFormatter(UtcFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
     root.addHandler(console_handler)
 
     if twelve_factor:
         return
     file_handler = ProcessFileHandler()
-    file_handler.setFormatter(logging.Formatter("[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"))
+    file_handler.setFormatter(UtcFormatter("[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"))
     root.addHandler(file_handler)
 
 

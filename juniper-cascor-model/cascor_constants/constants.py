@@ -493,7 +493,10 @@ _PROJECT_LOG_FORMATTER_STRING_FILE = _LOGGER_LOG_FORMATTER_STRING_FILE
 _PROJECT_LOG_FORMATTER_STRING_CONSOLE = _LOGGER_LOG_FORMATTER_STRING_CONSOLE
 
 _PROJECT_LOG_FORMATTER_STRING = _PROJECT_LOG_FORMATTER_STRING_CONSOLE
-_PROJECT_LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+# PLAN PR 2.5 (juniper-ml logging plan; LR-50, LR-53): every writer stamps a record in ISO 8601 UTC with
+# milliseconds, (2026-09-01T10:35:59.045Z), juniper-logging's shape. Path A formats a UTC time with this; its ``%f``
+# is MILLISECONDS here (Logger._date), not strftime's microseconds. Paths B and C use log_config's UtcFormatter.
+_PROJECT_LOG_DATE_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 _PROJECT_LOG_CONFIG_FILE_NAME = "logging_config.yaml"
 # _PROJECT_LOG_CONFIG_FILE_PATH = pathlib.Path(_PROJECT_LOG_CONFIG_DIR_DEFAULT, _PROJECT_LOG_CONFIG_FILE_NAME)

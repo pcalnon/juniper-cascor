@@ -75,7 +75,7 @@ GOLDEN = json.loads(_GOLDEN_PATH.read_text(encoding="utf-8")) if _GOLDEN_PATH.is
 INVENTORY = json.loads((_FIXTURES / "marker_inventory.json").read_text(encoding="utf-8"))
 REFERENCE = json.loads((_FIXTURES / "reference_captures.json").read_text(encoding="utf-8"))
 
-_TS_FORMAT = "%Y-%m-%d %H:%M:%S"
+_TS_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"  # PLAN PR 2.5: ISO 8601 UTC, milliseconds (strptime reads three digits)
 _MARK = "P0.4 reference record: "
 
 
@@ -121,7 +121,7 @@ def emitted(tmp_path_factory):
     env = {k: v for k, v in os.environ.items() if k not in {"CASCOR_LOG_LEVEL", "JUNIPER_CASCOR_LOG_LEVEL"}}
     env["JUNIPER_CASCOR_LOG_DIR"] = str(log_dir)
     env["JUNIPER_CASCOR_LOG_MODE"] = "custom"  # the file sink is what this contract pins; 12-factor writes none
-    t0 = datetime.datetime.now().replace(microsecond=0) - datetime.timedelta(seconds=1)
+    t0 = datetime.datetime.now(datetime.UTC).replace(tzinfo=None, microsecond=0) - datetime.timedelta(seconds=1)
     proc = subprocess.run(  # nosec B603 -- fixed interpreter, repo-local script, no user input
         [sys.executable, str(_EMITTER), str(report_path)],
         cwd=_SRC,
@@ -130,7 +130,7 @@ def emitted(tmp_path_factory):
         text=True,
         timeout=50,
     )
-    t1 = datetime.datetime.now() + datetime.timedelta(seconds=1)
+    t1 = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(seconds=1)
     assert proc.returncode == 0, f"emitter failed: rc={proc.returncode}\nstderr tail:\n{proc.stderr[-3000:]}"
     report = json.loads(report_path.read_text(encoding="utf-8"))
     log_file = Path(report["path_a"]["logging_file"])
@@ -248,7 +248,7 @@ class TestRealEmitPath:
         assert len(lines) == len(expected), f"expected all {len(expected)} Path B records (the juniper logger follows the class level, TRACE here), got:\n" + "\n".join(lines)
         for line, (lineno, method, message) in zip(lines, expected, strict=True):
             shape, match = envelope.classify(line)
-            assert shape == "STD_FILE_S", f"not a second-resolution stdlib file record: {line!r}"
+            assert shape == "STD_FILE", f"not an ISO-stamped stdlib file record: {line!r}"
             _check_ts(match.group("ts"), emitted["window"])
             assert (match.group("file"), match.group("func"), int(match.group("line")), match.group("level"), match.group("msg")) == (_EMITTER.name, "emit_path_b", lineno, method.upper(), message)
 
@@ -269,7 +269,7 @@ class TestRealEmitPath:
         expected = [call for call in _expected_calls("emit_path_c") if call[1] != "debug"]
         assert len(lines) == len(expected), lines
         shape, match = envelope.classify(lines[0])
-        assert shape == "STD_FILE_MS", f"Path C's file formatter has no datefmt, so its records carry ',mmm': {lines[0]!r}"
+        assert shape == "STD_FILE", f"Path C's file records carry the ISO stamp with milliseconds, as every writer's do (PLAN PR 2.5): {lines[0]!r}"
         assert (match.group("func"), int(match.group("line"))) == ("emit_path_c", expected[0][0])
 
 
@@ -331,8 +331,12 @@ class TestEnvelopeChecker:
         _golden_section("reference_capture_shapes", shapes, subkey=name)
 
     GOOD = {
-        "A_FILE": "+[cascade_correlation.py: fit:2006] (2026-09-22 03:27:56) [INFO] CascadeCorrelationNetwork: fit: Training completed.",
-        "A_CONSOLE": "+[candidate_unit.py: 762] (2026-09-22 03:27:45) [INFO] CandidateUnit: train: Epoch 10 - Norm Output: shape=(800,)",
+        "A_FILE": "+[cascade_correlation.py: fit:2006] (2026-09-22T03:27:56.045Z) [INFO] CascadeCorrelationNetwork: fit: Training completed.",
+        "A_CONSOLE": "+[candidate_unit.py: 762] (2026-09-22T03:27:45.512Z) [INFO] CandidateUnit: train: Epoch 10 - Norm Output: shape=(800,)",
+        "STD_FILE": "[monitor.py: on_cascade_add:350] (2026-09-01T05:38:00.489Z) [INFO] Cascade unit 1 added (correlation=0.0000)",
+        "STD_CONSOLE": "[cascade_correlation.py:2006] (2026-09-22T03:27:56.045Z) [ERROR] CascadeCorrelationNetwork: fit: failed.",
+        # The shapes before PR 2.5, which the reference captures carry.
+        "A_FILE_V1": "+[cascade_correlation.py: fit:2006] (2026-09-22 03:27:56) [INFO] CascadeCorrelationNetwork: fit: Training completed.",
         "STD_FILE_S": "[cascade_correlation.py: fit:2006] (2026-09-22 03:27:56) [INFO] CascadeCorrelationNetwork: fit: Training completed.",
         "STD_FILE_MS": "[monitor.py: on_cascade_add:350] (2026-09-01 05:38:00,489) [INFO] Cascade unit 1 added (correlation=0.0000)",
     }
@@ -346,13 +350,18 @@ class TestEnvelopeChecker:
         [
             ("A_FILE", "+[", "["),  # sentinel dropped: a Path A record now reads as a stdlib one
             ("A_FILE", "+[", "+ ["),  # sentinel detached
-            ("A_FILE", "03:27:56)", "03:27:56,123)"),  # milliseconds added to Path A
-            ("A_FILE", "2026-09-22 03:27:56", "2026-09-22T03:27:56"),  # ISO 'T' separator
+            ("A_FILE", ".045Z)", "Z)"),  # milliseconds dropped
+            ("A_FILE", ".045Z)", ".045)"),  # zone designator dropped
+            ("A_FILE", ".045Z)", ",045Z)"),  # comma before the milliseconds
+            ("A_FILE", "2026-09-22T03:27:56", "2026-09-22 03:27:56"),  # space instead of 'T'
             ("A_FILE", "(2026-09-22", "(26-09-22"),  # two-digit year
             ("A_FILE", "[INFO]", "INFO:"),  # level bracket lost
             ("A_FILE", " fit:2006]", " fit:]"),  # line number lost
             ("A_FILE", "cascade_correlation.py: fit:2006]", "cascade_correlation.py:2006]"),  # func lost, spacing changed
-            ("A_CONSOLE", "(2026-09-22 03:27:45)", "2026-09-22 03:27:45"),  # timestamp parentheses lost
+            ("A_CONSOLE", "(2026-09-22T03:27:45.512Z)", "2026-09-22T03:27:45.512Z"),  # timestamp parentheses lost
+            ("STD_FILE", ".489Z)", ".489123Z)"),  # microseconds
+            ("STD_FILE", ".489Z)", ".48Z)"),  # truncated milliseconds
+            ("STD_CONSOLE", "(2026-09-22T", "(26-09-22T"),  # two-digit year
             ("STD_FILE_S", "03:27:56)", "03:27:56.123456)"),  # microseconds
             ("STD_FILE_MS", ",489)", ",48)"),  # truncated milliseconds
         ],

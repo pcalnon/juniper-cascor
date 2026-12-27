@@ -90,7 +90,8 @@ def emit_path_c(log: logging.Logger) -> None:
 
 def _formatter(handler: logging.Handler) -> dict:
     fmt = handler.formatter
-    return {"format": getattr(fmt, "_fmt", None), "datefmt": getattr(fmt, "datefmt", None)}
+    # The formatter's class too: since PLAN PR 2.5 UtcFormatter, not ``datefmt``, decides the stamp.
+    return {"format": getattr(fmt, "_fmt", None), "datefmt": getattr(fmt, "datefmt", None), "formatter_class": f"{type(fmt).__module__}.{type(fmt).__name__}"}
 
 
 def _handler(handler: logging.Handler) -> dict:

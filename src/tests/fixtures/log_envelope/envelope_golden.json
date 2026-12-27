@@ -1,7 +1,7 @@
 {
   "about": "P0.4 (cascor#573) record-envelope golden. Written by src/tests/unit/test_log_record_envelope_contract.py under LOG_ENVELOPE_CAPTURE=1; see README.md in this directory before changing it.",
   "path_a": {
-    "date_format": "%Y-%m-%d %H:%M:%S",
+    "date_format": "%Y-%m-%dT%H:%M:%S.%fZ",
     "field_names_console": [
       "filename",
       "lineno",
@@ -25,15 +25,17 @@
     "handlers": [
       {
         "class": "logging.StreamHandler",
-        "datefmt": "%y-%m-%d %H:%M:%S",
+        "datefmt": null,
         "format": "[%(filename)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
+        "formatter_class": "log_config.logger.logger.UtcFormatter",
         "level": "NOTSET",
         "stream": "stdout"
       },
       {
         "class": "log_config.logger.logger.ProcessFileHandler",
-        "datefmt": "%Y-%m-%d %H:%M:%S",
+        "datefmt": null,
         "format": "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
+        "formatter_class": "log_config.logger.logger.UtcFormatter",
         "level": "NOTSET",
         "sink": {
           "backupCount": 5,
@@ -50,11 +52,11 @@
     "disable_existing_loggers": false,
     "formatters": {
       "formatter_console": {
-        "datefmt": "%y-%m-%d %H:%M:%S",
+        "class": "log_config.logger.logger.UtcFormatter",
         "format": "[%(filename)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
       },
       "formatter_file": {
-        "datefmt": "%Y-%m-%d %H:%M:%S",
+        "class": "log_config.logger.logger.UtcFormatter",
         "format": "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
       }
     },
@@ -97,6 +99,7 @@
         "class": "logging.StreamHandler",
         "datefmt": null,
         "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        "formatter_class": "log_config.logger.logger.UtcFormatter",
         "level": "NOTSET",
         "stream": "stderr"
       },
@@ -104,6 +107,7 @@
         "class": "log_config.logger.logger.ProcessFileHandler",
         "datefmt": null,
         "format": "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s",
+        "formatter_class": "log_config.logger.logger.UtcFormatter",
         "level": "NOTSET",
         "sink": {
           "backupCount": 5,
@@ -116,19 +120,19 @@
   },
   "reference_capture_shapes": {
     "reference_cli_file_sink.txt": [
-      "A_FILE",
+      "A_FILE_V1",
       "STD_FILE_S"
     ],
     "reference_cli_stdout_sink.txt": [
-      "A_CONSOLE"
+      "A_CONSOLE_V1"
     ],
     "reference_service_file_sink.txt": [
-      "A_FILE",
+      "A_FILE_V1",
       "STD_FILE_MS",
       "STD_FILE_S"
     ],
     "reference_service_stdout_sink.txt": [
-      "A_CONSOLE"
+      "A_CONSOLE_V1"
     ]
   },
   "schema": 1

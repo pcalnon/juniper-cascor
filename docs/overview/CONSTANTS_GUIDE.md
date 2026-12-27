@@ -126,7 +126,7 @@ export CASCOR_LOG_LEVEL=TRACE
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `_LOG_FORMAT` | `"%(asctime)s - %(name)s - %(levelname)s - %(message)s"` | Log message format |
-| `_LOG_DATE_FORMAT` | `"%Y-%m-%d %H:%M:%S"` | Timestamp format |
+| `_LOG_DATE_FORMAT` | `"%Y-%m-%dT%H:%M:%S.%fZ"` | Timestamp format: ISO 8601 UTC, `%f` as milliseconds |
 
 ---
 
