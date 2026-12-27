@@ -391,6 +391,8 @@ Sign the recovery commit. An unsigned commit on the branch blocks merge; squash 
 
 Run GitHub CodeQL semantic SAST on the Python tree so query-pack findings (security **and** quality: `queries: +security-and-quality`) sit beside Bandit/Gitleaks/pip-audit rather than replacing them. The workflow file is the fleet Python template; its header names `juniper-data/.github/workflows/codeql.yml` as the copy origin. First-run comment in the YAML: treat the initial cycle as a shakedown, then an owner may promote it to a required context — this repo **has** done that (see **Enforcement** above).
 
+`.github/codeql/codeql-config.yml` (the workflow's `config-file`) leaves the two `cascor_constants/` trees, `src/cascor_constants/` and `juniper-cascor-model/cascor_constants/`, out of the analysis. They hold constant definitions and the imports that chain them between modules, which CodeQL reports as unused globals and unused imports: false positives only, and the file's header says why. Everything outside them keeps the full suite.
+
 ### When it runs
 
 | Event | Filter |
