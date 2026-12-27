@@ -1,0 +1,15 @@
+# CodeQL configuration for juniper-cascor (read by .github/workflows/codeql.yml).
+#
+# The two cascor_constants trees are left out of the analysis. They hold constant definitions and the
+# imports that chain them from one module to the next, and almost nothing else. CodeQL treats a name with a
+# leading underscore as private to its module, so it reports every constant that another module imports as
+# an unused global (py/unused-global-variable) and every re-export as an unused import (py/unused-import).
+# On 2026-12-26 `main` carried 433 + 98 such alerts in these trees, plus 4 py/multiple-definition, and each
+# new constant added more as review threads on its pull request (16 on #836 and #837).
+#
+# Everything outside these trees keeps the full `+security-and-quality` suite, both rules included.
+name: juniper-cascor CodeQL config
+
+paths-ignore:
+  - src/cascor_constants/**
+  - juniper-cascor-model/cascor_constants/**
