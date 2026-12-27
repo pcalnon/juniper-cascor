@@ -61,7 +61,6 @@ from cascor_constants.constants import (  # _CANDIDATE_UNIT_POOL_SIZE,  # pyrigh
     _CANDIDATE_UNIT_EPOCHS_MAX,
     _CANDIDATE_UNIT_INPUT_SIZE,
     _CANDIDATE_UNIT_LEARNING_RATE,
-    _CANDIDATE_UNIT_LOG_LEVEL_NAME,
     _CANDIDATE_UNIT_OUTPUT_SIZE,
     _CANDIDATE_UNIT_PATIENCE,
     _CANDIDATE_UNIT_RANDOM_MAX_VALUE,
@@ -177,7 +176,7 @@ class CandidateUnit:
         CandidateUnit__sequence_max_value: int = _CANDIDATE_UNIT_SEQUENCE_MAX_VALUE,
         CandidateUnit__random_seed: int = _CANDIDATE_UNIT_RANDOM_SEED,
         CandidateUnit__random_value_scale: float = _CANDIDATE_UNIT_RANDOM_VALUE_SCALE,
-        CandidateUnit__log_level_name: str = _CANDIDATE_UNIT_LOG_LEVEL_NAME,
+        CandidateUnit__log_level_name: str = None,
         CandidateUnit__uuid: str = None,
         CandidateUnit__candidate_index: int = 0,
         **kwargs,
@@ -185,10 +184,12 @@ class CandidateUnit:
         # Call the superclass constructor
         super().__init__()
 
-        # Initialize CandidateUnit class logger
-        self.log_level_name = CandidateUnit__log_level_name or _CANDIDATE_UNIT_LOG_LEVEL_NAME
-        self.logger = Logger
-        self.logger.set_level(self.log_level_name)
+        # PLAN PR 2.2 (juniper-ml logging plan; LR-21, LR-86): each unit binds its own logger. A level passed here is
+        # this unit's alone; building a unit no longer sets the class level, which every other unit and the network
+        # read (the probe row "unit A at WARNING after unit B at INFO" printed 15 INFO lines from A). An omitted level
+        # (None) inherits the class's, so JUNIPER_CASCOR_LOG_LEVEL and Logger.set_level reach the unit.
+        self.log_level_name = CandidateUnit__log_level_name
+        self.logger = Logger.bind("candidate_unit", level=self.log_level_name)
         self.logger.info("CandidateUnit: __init__: Initializing Candidate Unit with Logger class.")
 
         # Initialize candidate index for unique seeding
@@ -301,9 +302,8 @@ class CandidateUnit:
         self.__dict__.update(state)
         if "activation_fn_base" not in state and hasattr(self, "activation_fn"):
             self.activation_fn_base = self.activation_fn
-        # Recreate logger
-        self.logger = Logger
-        self.logger.set_level(self.log_level_name)
+        # Recreate the unit's own logger (PLAN PR 2.2); a unit pickled before 2.2 has a level name too.
+        self.logger = Logger.bind("candidate_unit", level=getattr(self, "log_level_name", None))
         # Display functions will be recreated lazily in train() when needed
 
     #################################################################################################################################################################################################

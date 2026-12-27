@@ -1899,7 +1899,8 @@ class CascadeCorrelationNetwork:
             CandidateUnit__random_seed=kwargs.get("random_seed", self.random_seed),
             CandidateUnit__random_value_scale=kwargs.get("random_value_scale", self.random_value_scale),
             CandidateUnit__display_frequency=kwargs.get("display_frequency", self.candidate_display_frequency),
-            CandidateUnit__log_level_name=kwargs.get("log_level", "INFO"),
+            # PLAN PR 2.2 (LR-86): without a level the unit inherits the process's; it was pinned at INFO.
+            CandidateUnit__log_level_name=kwargs.get("log_level"),
             CandidateUnit__sequence_max_value=kwargs.get("sequence_max_value", self.sequence_max_value),
             CandidateUnit__random_max_value=kwargs.get("random_value_max", self.random_max_value),
             CandidateUnit__patience=kwargs.get("patience", self.candidate_patience),
@@ -3672,7 +3673,9 @@ class CascadeCorrelationNetwork:
                     CandidateUnit__epochs=candidate_inputs.get("candidate_epochs"),
                     CandidateUnit__input_size=candidate_inputs.get("input_size"),
                     CandidateUnit__learning_rate=candidate_inputs.get("candidate_learning_rate"),
-                    CandidateUnit__log_level_name="INFO",
+                    # PLAN PR 2.2 (LR-36, LR-86): the worker's units inherit the process's level (JUNIPER_CASCOR_LOG_LEVEL
+                    # in this child); "INFO" here set every unit to INFO, whatever the host configured.
+                    CandidateUnit__log_level_name=None,
                     CandidateUnit__sequence_max_value=candidate_inputs.get("sequence_max_value"),
                     CandidateUnit__random_seed=candidate_inputs.get("candidate_seed"),
                     CandidateUnit__random_max_value=candidate_inputs.get("random_max_value"),

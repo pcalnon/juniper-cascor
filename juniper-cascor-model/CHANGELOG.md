@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Each `CandidateUnit` has its own logger** (juniper-ml logging plan PR 2.2; LR-21, LR-86). A unit binds
+  `Logger.bind("candidate_unit", level=...)`, a `BoundLogger` whose emit methods and `isEnabledFor` read the unit's own
+  level, and whose directory, file, mode, format and console settings fall back to the class's when unset. Building a
+  unit no longer calls `Logger.set_level`, so it no longer moves the class level or any other unit's: a unit built at
+  WARNING after another at INFO prints no INFO (15 lines in 5 epochs before).
+  - `CandidateUnit__log_level_name` defaults to `None`, which inherits the class level, so `JUNIPER_CASCOR_LOG_LEVEL`
+    and `Logger.set_level` reach a unit that was not given a level. A unit given a level keeps it.
+  - A disabled record from a unit returns before the frame and the timestamp are taken.
+
 - **The class `Logger` takes its level table from juniper-logging and resolves its settings when it uses them**
   (juniper-ml logging plan PR 2.1; LR-10, LR-20, LR-32). STATUS (22) joins the table, with `Logger.status()` and
   `Logger.STATUS`. The level, directory and file name, and the mode, format and console settings that PR 2.3 puts to

@@ -596,6 +596,15 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
         return cls._setting("console")
 
     @classmethod
+    def bind(cls, name: str, level=None) -> "BoundLogger":
+        """A logger for one object (PLAN PR 2.2; LR-21, ROADMAP decision 5's A2-bind, ruling C4).
+
+        The object's settings are its own (LR-31 layer 1); each one it leaves unset is the class's, resolved when
+        used. Setting the object's level never moves the class level or another object's. ``level=None`` inherits.
+        """
+        return BoundLogger(name, owner=cls, level=level)
+
+    @classmethod
     def refresh_settings(cls) -> None:
         """Re-read the environment at the next use. Class settings stay; only their resolution is redone."""
         cls._resolved_settings.clear()
@@ -763,7 +772,7 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     ####################################################################################################################################
     # Define Logger class log level Logging with Filtering methods
     @classmethod
-    def _log_at_level(cls, frame=None, tsp=None, level=None, message=None, args=None) -> None:
+    def _log_at_level(cls, frame=None, tsp=None, level=None, message=None, args=None, source=None) -> None:
         # P1.1(b) (cascor#573): the emit filter reads ``_log_level`` -- the SAME value
         # ``set_level`` writes and ``isEnabledFor`` reads. It previously resolved its threshold
         # from ``_level_logger_config`` / ``_level_logger_name``, neither of which ``set_level``
@@ -774,9 +783,12 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
         # why this is verified by probe (tests/unit/test_logger_level_state_reconciliation.py)
         # rather than by log inspection.
         # PLAN PR 2.1: the threshold is the class level resolved when used (``_setting``), the same value
-        # ``set_level`` writes and ``isEnabledFor`` reads.
+        # ``set_level`` writes and ``isEnabledFor`` reads. PLAN PR 2.2: ``source`` is a BoundLogger emitting
+        # through this path; its own level and file, each falling back to the class's, decide instead.
         level_number = cls._resolve_level_number(level)
-        if level_number is not None and level_number >= cls._setting("level"):
+        threshold = cls._setting("level") if source is None else source._threshold()
+        if level_number is not None and level_number >= threshold:
+            logging_file = cls._logging_file if source is None else source._logging_file
             # Lazy formatting: only interpolate %s args when the message passes the level filter
             if args:
                 message = message % args
@@ -786,13 +798,13 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
             _line = f"+{_file_message(frame, tsp, level, message)}\n"
             try:
                 try:
-                    with open(cls._logging_file, "a") as f:
+                    with open(logging_file, "a") as f:
                         f.write(_line)
                 except FileNotFoundError:
                     # The log directory may legitimately not exist yet:
                     #   * a fresh checkout or `git worktree add` has no `logs/`, and
-                    #     `_logging_file` is resolved from the checkout root at IMPORT
-                    #     time (see the class attribute above), so the very first
+                    #     the default directory is the checkout's (since PLAN PR 2.1
+                    #     resolved at first use, see ``_setting``), so the very first
                     #     classmethod log call crashed the process before anything
                     #     else could run;
                     #   * `JUNIPER_CASCOR_LOG_DIR` (Q-6) lets an operator point the log
@@ -802,15 +814,15 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
                     # dictConfig branch -- and classmethod calls can precede any
                     # instance being constructed. Create on demand and retry once;
                     # this costs nothing on the (overwhelmingly common) happy path.
-                    os.makedirs(os.path.dirname(cls._logging_file) or ".", exist_ok=True)
-                    with open(cls._logging_file, "a") as f:
+                    os.makedirs(os.path.dirname(logging_file) or ".", exist_ok=True)
+                    with open(logging_file, "a") as f:
                         f.write(_line)
             except OSError as exc:
                 # LR-42 / ruling C7 (cascor#814): the file is best-effort. A read-only filesystem,
                 # a permission error or a full disk must never raise into the caller -- training
                 # continues, in the service and the CLI alike. The record above already reached
                 # the console; say once per process that the file is not being written.
-                cls._report_file_sink_failure(cls._logging_file, exc)
+                cls._report_file_sink_failure(logging_file, exc)
 
     @classmethod
     def _report_file_sink_failure(cls, path, exc) -> None:
@@ -1755,3 +1767,120 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
             bool or None: The log allow log level redefinition for the Logger class.
         """
         return self.log_allow_log_level_redefinition if hasattr(self, "log_allow_log_level_redefinition") else None
+
+
+########################################################################################################################################
+# PLAN PR 2.2 (juniper-ml logging plan; LR-21, LR-86): a per-object logger over the class Logger
+########################################################################################################################################
+class BoundLogger:
+    """One object's logger: the class ``Logger``'s emit path, with the object's own settings over the class's.
+
+    Made by ``Logger.bind(name, level=None)``. The nine methods an object calls move together (P4-DESIGN §11.1): the
+    eight emit methods (and ``status``) and ``isEnabledFor`` all read this object's level, so a guard and the record
+    behind it can never disagree. A setting left unset is the class's, resolved when used, so a host that sets the
+    class level (or ``JUNIPER_CASCOR_LOG_LEVEL``) reaches every object that did not choose its own (LR-86).
+
+    A disabled record returns before the frame and the timestamp are taken, which the class path takes eagerly.
+    """
+
+    __slots__ = ("name", "_owner", "_level", "_settings")
+
+    def __init__(self, name: str, owner=None, level=None) -> None:
+        self.name = name
+        self._owner = Logger if owner is None else owner
+        self._settings = {}
+        self._level = None
+        self.set_level(level)
+
+    def __repr__(self) -> str:
+        return f"BoundLogger({self.name!r}, level={self.get_level()!r}, own_level={self._level is not None})"
+
+    # Level: the object's own, else the class's.
+    def set_level(self, level=None) -> None:
+        """Set this object's level by name or number; ``None``, or a value that is not a cascor level, inherits the class's."""
+        self._level = self._owner._resolve_level_number(level) if level is not None else None
+
+    def get_level(self) -> str:
+        return self._owner._level_names_by_number[self._threshold()]
+
+    def _threshold(self) -> int:
+        return self._level if self._level is not None else self._owner._setting("level")
+
+    def isEnabledFor(self, level: int) -> bool:
+        return level >= self._threshold()
+
+    # The other parameters (LR-21: an object setter and getter for each).
+    def _set(self, param, value, parse) -> None:
+        if value is None:
+            self._settings.pop(param, None)
+        else:
+            self._settings[param] = parse(value)
+
+    def _get(self, param):
+        return self._settings[param] if param in self._settings else self._owner._setting(param)
+
+    def set_dir(self, directory=None) -> None:
+        self._set("dir", directory, self._owner._parse_dir)
+
+    def get_dir(self) -> pathlib.Path:
+        return self._get("dir")
+
+    def set_file(self, file_name=None) -> None:
+        self._set("file", file_name, self._owner._parse_file)
+
+    def get_file(self) -> str:
+        return self._get("file")
+
+    def set_mode(self, mode=None) -> None:
+        self._set("mode", mode, self._owner._parse_mode)
+
+    def get_mode(self) -> str:
+        return self._get("mode")
+
+    def set_format(self, log_format=None) -> None:
+        self._set("format", log_format, self._owner._parse_format)
+
+    def get_format(self) -> str:
+        return self._get("format")
+
+    def set_console(self, console=None) -> None:
+        self._set("console", console, self._owner._parse_console)
+
+    def get_console(self) -> bool:
+        return self._get("console")
+
+    @property
+    def _logging_file(self) -> str:
+        return os.path.join(self.get_dir(), self.get_file())
+
+    # Emit. ``currentframe()`` is this method's frame; the record names its caller, as the class path does.
+    def _emit(self, number, name, message, args, frame) -> None:
+        if number >= self._threshold():
+            self._owner._log_at_level(frame=frame, tsp=self._owner._tsp(), level=name, message=message, args=args or None, source=self)
+
+    def trace(self, message=None, *args) -> None:
+        self._emit(self._owner.TRACE, self._owner._level_trace, message, args, currentframe())
+
+    def verbose(self, message=None, *args) -> None:
+        self._emit(self._owner.VERBOSE, self._owner._level_verbose, message, args, currentframe())
+
+    def debug(self, message=None, *args) -> None:
+        self._emit(self._owner.DEBUG, self._owner._level_debug, message, args, currentframe())
+
+    def info(self, message=None, *args) -> None:
+        self._emit(self._owner.INFO, self._owner._level_info, message, args, currentframe())
+
+    def status(self, message=None, *args) -> None:
+        self._emit(self._owner.STATUS, self._owner._level_status, message, args, currentframe())
+
+    def warning(self, message=None, *args) -> None:
+        self._emit(self._owner.WARNING, self._owner._level_warning, message, args, currentframe())
+
+    def error(self, message=None, *args) -> None:
+        self._emit(self._owner.ERROR, self._owner._level_error, message, args, currentframe())
+
+    def critical(self, message=None, *args) -> None:
+        self._emit(self._owner.CRITICAL, self._owner._level_critical, message, args, currentframe())
+
+    def fatal(self, message=None, *args) -> None:
+        self._emit(self._owner.FATAL, self._owner._level_fatal, message, args, currentframe())
