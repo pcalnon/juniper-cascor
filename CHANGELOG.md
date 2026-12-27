@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A candidate's per-epoch records are DEBUG, and a training call's `display_frequency` decides its progress
+  records** (juniper-ml logging plan PR 2.6; LR-64, LR-65). `Forward pass`, `Calculating correlation`, `Correlation
+  result` and `Final correlation effectiveness` were INFO, four records per candidate per epoch; at INFO a pool of 16
+  candidates trained for 400 epochs wrote about 25,600 of them. The progress record (`Epoch N - Norm Output`) stays
+  INFO. `train_detailed` rebuilt its progress checker from the unit's own `display_frequency`, so the
+  `display_frequency` a call passed did nothing; the call's value decides now. `display_frequency` on `train` and
+  `train_detailed` defaults to `None`, which uses the unit's (it defaulted to the constant, which the checker ignored).
+
 - **Every log record carries an ISO 8601 UTC timestamp with milliseconds** (juniper-ml logging plan PR 2.5; LR-50,
   LR-53). `(2026-09-22 03:27:56)` in local time becomes `(2026-09-22T03:27:56.045Z)` in UTC, juniper-logging's stamp,
   on the class path's console and file records, on the logging YAML's console and file records (which had
