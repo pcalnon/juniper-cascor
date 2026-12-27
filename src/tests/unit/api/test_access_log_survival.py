@@ -10,7 +10,8 @@ Mechanism: ``start_training``'s create-on-start path constructs the first
 ``CascadeCorrelationNetwork`` inside the uvicorn process
 (``api/lifecycle/manager.py`` ``_create_network_locked``), whose
 ``_init_logging_system`` builds ``LogConfig`` -> ``Logger.__init__``, which applies
-``logging.config.dictConfig`` on ``conf/logging_config.yaml``. That YAML omitted
+``logging.config.dictConfig`` on the logging YAML (``conf/logging_config.yaml`` then;
+``src/log_config/logging_config.yaml`` since PR 2.3 of juniper-ml's logging plan). That YAML omitted
 ``disable_existing_loggers``; the stdlib defaults it to **True**, so every logger
 created before training start — ``uvicorn.access`` / ``uvicorn.error`` / ``uvicorn`` /
 ``juniper_cascor.api`` — was disabled, and the YAML ``root:`` section replaced the
