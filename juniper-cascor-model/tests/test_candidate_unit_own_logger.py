@@ -23,8 +23,10 @@ import torch
 
 import candidate_unit.candidate_unit as candidate_unit_module
 import log_config.logger.logger as logger_module
-from candidate_unit.candidate_unit import CandidateUnit
-from log_config.logger.logger import BoundLogger, Logger
+
+CandidateUnit = candidate_unit_module.CandidateUnit
+BoundLogger = logger_module.BoundLogger
+Logger = logger_module.Logger
 
 @pytest.fixture(autouse=True)
 def class_settings(monkeypatch, tmp_path):
