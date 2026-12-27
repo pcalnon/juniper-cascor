@@ -76,7 +76,11 @@ def test_pickle_round_trip_preserves_forward_output_and_recreates_runtime_state(
 
     restored = pickle.loads(pickle.dumps(candidate))
 
-    assert restored.logger is Logger
+    # Since juniper-ml logging plan PR 2.2 a unit holds its own logger, not the class: unpickling rebinds one with the
+    # unit's level (make_candidate passes FATAL), owned by the class Logger.
+    assert restored.logger is not candidate.logger
+    assert restored.logger._owner is Logger
+    assert restored.logger.get_level() == "FATAL"
     assert restored.candidate_index == 11
     assert torch.allclose(restored.forward(x), expected_output)
     correlation = restored.train(x=x, residual_error=residual_error, epochs=2, learning_rate=0.05)
