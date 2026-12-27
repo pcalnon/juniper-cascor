@@ -16,18 +16,27 @@ leaves every cascor test green while juniper-ml's analysis tooling silently stop
 This module is the single definition of that contract, so the test that enforces it and any
 later phase that needs it (P2 moves frame capture, P3 re-plumbs the sinks) share one checker.
 
-THE SHAPES, as observed in real captures (not as documented -- the documentation was wrong about
-which writer carries milliseconds; see ``fixtures/log_envelope/README.md``)::
+THE SHAPES. Since PR 2.5 of juniper-ml's logging plan (LR-50, LR-53) every writer stamps ISO 8601
+UTC with milliseconds, so Path B's and Path C's file records share one shape::
 
-    A_FILE       +[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg      Path A, file sink
-    A_CONSOLE    +[f.py: LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg           Path A, stdout sink
-    STD_FILE_S   [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg       Path B (dictConfig FileHandler)
-    STD_FILE_MS  [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg   Path C (api/observability, its file formatter)
-    STD_CONSOLE  [f.py:LINE] (YY-MM-DD HH:MM:SS) [LEVEL] msg               Path B console handler (ERROR+, stdout)
+    A_FILE       +[f.py: func:LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg   Path A, file sink
+    A_CONSOLE    +[f.py: LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg        Path A, stdout sink
+    STD_FILE     [f.py: func:LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg    Paths B and C, file sink
+    STD_CONSOLE  [f.py:LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg          Path B console handler (stdout)
+
+The shapes before PR 2.5, as observed in real captures (the documentation was wrong about which
+writer carried milliseconds; see ``fixtures/log_envelope/README.md``), still classify, so the
+reference captures keep their meaning; no current writer emits them::
+
+    A_FILE_V1       +[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg
+    A_CONSOLE_V1    +[f.py: LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg
+    STD_FILE_S      [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg       Path B
+    STD_FILE_MS     [f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg   Path C
+    STD_CONSOLE_V1  [f.py:LINE] (YY-MM-DD HH:MM:SS) [LEVEL] msg
 
 Path A (the custom classmethod ``Logger``) is ~98 % of all records and the only writer that
 carries the ``+`` sentinel; juniper-ml uses ``line.startswith("+")`` to split worker records from
-parent ones. Its timestamp is SECOND resolution, and three juniper-ml parsers accept only that.
+parent ones. juniper-ml's timestamp readers accept both stamps since its PR 2.4 (juniper-ml#3176).
 """
 
 from __future__ import annotations
@@ -37,6 +46,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+_TS_ISO = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
 _TS_SECONDS = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
 _LEVEL = r"[A-Z]+"
 _FILE = r"[^\]:\s][^\]:]*"
@@ -44,13 +54,18 @@ _FUNC = r"[^\]:\s][^\]:]*"
 
 #: Full-line, anchored. Order matters only for readability; the shapes are mutually exclusive.
 SHAPES: dict[str, re.Pattern[str]] = {
-    "A_FILE": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
-    "A_CONSOLE": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    "A_FILE": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_ISO})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    "A_CONSOLE": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<line>\d+)\] \((?P<ts>{_TS_ISO})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    "STD_FILE": re.compile(rf"^\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_ISO})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    # log_config/logging_config.yaml ``formatter_console``: no space after the colon, no function name.
+    "STD_CONSOLE": re.compile(rf"^\[(?P<file>{_FILE}):(?P<line>\d+)\] \((?P<ts>{_TS_ISO})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    # Before PR 2.5: second resolution, local time, no zone.
+    "A_FILE_V1": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    "A_CONSOLE_V1": re.compile(rf"^\+\[(?P<file>{_FILE}): (?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
     "STD_FILE_S": re.compile(rf"^\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_SECONDS})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
     "STD_FILE_MS": re.compile(rf"^\[(?P<file>{_FILE}): (?P<func>{_FUNC}):(?P<line>\d+)\] \((?P<ts>{_TS_SECONDS},\d{{3}})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
-    # log_config/logging_config.yaml ``formatter_console``: no space after the colon, no function name,
-    # and a TWO-digit year (``%y``). Path B's ERROR-and-above records reach stdout in this shape.
-    "STD_CONSOLE": re.compile(rf"^\[(?P<file>{_FILE}):(?P<line>\d+)\] \((?P<ts>\d{{2}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}}:\d{{2}})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
+    # and a TWO-digit year (``%y``) on Path B's console.
+    "STD_CONSOLE_V1": re.compile(rf"^\[(?P<file>{_FILE}):(?P<line>\d+)\] \((?P<ts>\d{{2}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}}:\d{{2}})\) \[(?P<level>{_LEVEL})\] (?P<msg>.*)$"),
 }
 STD_CONSOLE = SHAPES["STD_CONSOLE"]
 

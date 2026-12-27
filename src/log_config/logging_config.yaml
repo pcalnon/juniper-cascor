@@ -46,12 +46,13 @@ version: 1
 # API server's access + api loggers the moment training start triggered the engine's first logging init.
 disable_existing_loggers: False
 formatters:
+  # PLAN PR 2.5 (LR-50): UtcFormatter stamps %(asctime)s as ISO 8601 UTC with milliseconds, 2026-09-01T10:35:59.045Z.
   formatter_console:
+    class: log_config.logger.logger.UtcFormatter
     format: "[%(filename)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
-    datefmt: "%y-%m-%d %H:%M:%S"
   formatter_file:
+    class: log_config.logger.logger.UtcFormatter
     format: "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
-    datefmt: "%Y-%m-%d %H:%M:%S"
 handlers:
   handler_console:
     class: logging.StreamHandler

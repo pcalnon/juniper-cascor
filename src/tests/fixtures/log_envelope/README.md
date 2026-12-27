@@ -10,17 +10,24 @@ A test in juniper-ml cannot fail a cascor PR, so the contract lives here.
 
 ## What a record looks like, per writer (observed, not documented)
 
-Three writers share one file per process, `logs/juniper_cascor.<pid>.log` (until PR 2.3 of juniper-ml's logging plan, one `logs/juniper_cascor.log` for every process). The shapes below were measured on real captures
-(`reference_*.txt`), and they correct the design documents in one respect: **Path B is second
-resolution; the millisecond records are Path C**.
+Three writers share one file per process, `logs/juniper_cascor.<pid>.log` (until PR 2.3 of juniper-ml's logging plan, one `logs/juniper_cascor.log` for every process). Since PR 2.5 every writer stamps ISO 8601 UTC with milliseconds (LR-50), so Paths B and C write one file shape:
 
 | shape | writer | example | where |
 | --- | --- | --- | --- |
-| `A_FILE` | Path A, the classmethod `Logger` | `+[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | file sink |
-| `A_CONSOLE` | Path A | `+[f.py: LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | stdout (redirected to `juniper-cascor.log` / `direct_cli.log` by the juniper-ml launchers) |
-| `STD_FILE_S` | Path B, `logging.getLogger("juniper")` via `log_config/logging_config.yaml` | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` | file sink |
-| `STD_FILE_MS` | Path C, `api/observability.configure_logging` (RotatingFileHandler, no `datefmt`) | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg` | file sink (service only) |
-| `STD_CONSOLE` | Path B console handler, ERROR and above | `[f.py:LINE] (YY-MM-DD HH:MM:SS) [LEVEL] msg` — two-digit year | stdout |
+| `A_FILE` | Path A, the classmethod `Logger` | `+[f.py: func:LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg` | file sink |
+| `A_CONSOLE` | Path A | `+[f.py: LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg` | stdout (redirected to `juniper-cascor.log` / `direct_cli.log` by the juniper-ml launchers) |
+| `STD_FILE` | Path B, `logging.getLogger("juniper")` via `log_config/logging_config.yaml`; Path C, `api/observability.configure_logging` | `[f.py: func:LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg` | file sink |
+| `STD_CONSOLE` | Path B console handler | `[f.py:LINE] (YYYY-MM-DDTHH:MM:SS.mmmZ) [LEVEL] msg` | stdout |
+
+The shapes before PR 2.5 were measured on real captures (`reference_*.txt`), which still carry them, and they corrected the design documents in one respect: **Path B was second resolution; the millisecond records were Path C**. The checker still classifies them, under these names:
+
+| shape | writer | example |
+| --- | --- | --- |
+| `A_FILE_V1` | Path A, file sink | `+[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` |
+| `A_CONSOLE_V1` | Path A, stdout | `+[f.py: LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` |
+| `STD_FILE_S` | Path B, file sink | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS) [LEVEL] msg` |
+| `STD_FILE_MS` | Path C, file sink | `[f.py: func:LINE] (YYYY-MM-DD HH:MM:SS,mmm) [LEVEL] msg` |
+| `STD_CONSOLE_V1` | Path B console, ERROR and above | `[f.py:LINE] (YY-MM-DD HH:MM:SS) [LEVEL] msg` (two-digit year) |
 
 - **Only Path A writes the `+` sentinel, and it is written by CODE** (`print(f"+{...}")` in
   `Logger._log_at_level`), not by any formatter string. A golden of formatter strings alone cannot

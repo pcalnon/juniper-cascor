@@ -330,6 +330,7 @@ YAML logging configuration for the `juniper` stdlib logger, loaded by Python's `
 
 - The `juniper` logger's `level` is a default only: `JUNIPER_CASCOR_LOG_LEVEL`, `JUNIPER_LOG_LEVEL` and the deprecated `CASCOR_LOG_LEVEL` outrank it, and the logger filters at the resolved level.
 - Handlers carry no level, so the logger level decides which records pass.
+- `UtcFormatter` stamps every record in ISO 8601 UTC with milliseconds, `2026-09-22T03:27:56.045Z`, as every cascor writer does.
 - `handler_file` writes the process's own file, `juniper_cascor.<pid>.log` in the resolved log directory; its `filename` is not used. In 12-factor mode (`JUNIPER_CASCOR_LOG_MODE=12factor`, the default under systemd, Kubernetes or a container) it is removed and records go to stdout only.
 
 **Structure:**
@@ -339,11 +340,11 @@ version: 1
 disable_existing_loggers: False
 formatters:
   formatter_console:
+    class: log_config.logger.logger.UtcFormatter
     format: "[%(filename)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
-    datefmt: "%y-%m-%d %H:%M:%S"
   formatter_file:
+    class: log_config.logger.logger.UtcFormatter
     format: "[%(filename)s: %(funcName)s:%(lineno)d] (%(asctime)s) [%(levelname)s] %(message)s"
-    datefmt: "%Y-%m-%d %H:%M:%S"
 handlers:
   handler_console:
     class: logging.StreamHandler

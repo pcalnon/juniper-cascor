@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Every log record carries an ISO 8601 UTC timestamp with milliseconds** (juniper-ml logging plan PR 2.5; LR-50,
+  LR-53). `(2026-09-22 03:27:56)` in local time becomes `(2026-09-22T03:27:56.045Z)` in UTC, juniper-logging's stamp,
+  on the class path's console and file records, on the logging YAML's console and file records (which had
+  `%y-%m-%d %H:%M:%S` and `%Y-%m-%d %H:%M:%S`), and on the service's text records (which had
+  `2026-09-22 03:27:56,045` in local time). `Logger._tsp` takes the time in UTC, `_PROJECT_LOG_DATE_FORMAT` is
+  `%Y-%m-%dT%H:%M:%S.%fZ` with `%f` as milliseconds, and the stdlib paths use the new
+  `log_config.logger.logger.UtcFormatter`. JSON records are unchanged. juniper-ml's log readers accept both stamps
+  since juniper-ml#3176.
+
 - **Two logging modes, and one log file per process with one rotation owner** (juniper-ml logging plan PR 2.3;
   LR-02, LR-07, LR-31, LR-37, LR-43, LR-44). `JUNIPER_CASCOR_LOG_MODE` (or `JUNIPER_LOG_MODE`) chooses; the default is
   `12factor` under systemd, Kubernetes or a container and `custom` elsewhere.

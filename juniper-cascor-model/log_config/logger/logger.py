@@ -65,7 +65,7 @@ from inspect import currentframe
 from logging import addLevelName
 
 import yaml
-from juniper_logging import resolve
+from juniper_logging import resolve, utc_timestamp
 from juniper_logging.configure import FORMATS, MODES, default_mode
 
 from cascor_constants.constants import (
@@ -174,6 +174,17 @@ class _FileSink(logging.handlers.RotatingFileHandler):
             super().handleError(record)
 
 
+class UtcFormatter(logging.Formatter):
+    """A stdlib formatter whose ``%(asctime)s`` is the ISO 8601 UTC stamp with milliseconds (PLAN PR 2.5; LR-50, LR-53).
+
+    The logging YAML's formatters (Path B) and the service's text formatters (Path C) use it, so every writer stamps
+    ``2026-09-01T10:35:59.045Z`` as Path A does; ``datefmt`` is ignored.
+    """
+
+    def formatTime(self, record, datefmt=None) -> str:
+        return utc_timestamp(record)
+
+
 class ProcessFileHandler(logging.Handler):
     """A stdlib handler that writes to the class Logger's file for this process (PLAN PR 2.3).
 
@@ -212,7 +223,8 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     ####################################################################################################################################
     # Logger Class Attributes
     _frm = currentframe
-    _tsp = datetime.datetime.now
+    # PLAN PR 2.5 (LR-50): a record's time is taken in UTC, so its stamp means the same on every host.
+    _tsp = staticmethod(lambda: datetime.datetime.now(datetime.timezone.utc))
 
     _date_format = _LOGGER_LOG_DATE_FORMAT
 
@@ -384,7 +396,8 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
     # Logger Class Methods
     @classmethod
     def _date(cls, format=None):
-        return lambda d: d.strftime(format)
+        # PLAN PR 2.5: ``%f`` is milliseconds (three digits), as in the ISO stamp, and an aware time is shown in UTC.
+        return lambda d: (d.astimezone(datetime.timezone.utc) if d.tzinfo else d).strftime(format.replace("%f", f"{d.microsecond // 1000:03d}"))
 
     ####################################################################################################################################
     @classmethod
@@ -1106,7 +1119,7 @@ class Logger(logging.getLoggerClass(), metaclass=_LoggerClassSettings):
         Logger.debug(f"Logger: __init__: Updating Logger instance config with handler values: {self.handlers}")
         if not self.handlers:
             handler = logging.StreamHandler()
-            formatter = logging.Formatter(fmt=self.log_formatter_string, datefmt=self.log_date_format)
+            formatter = UtcFormatter(fmt=self.log_formatter_string)
             handler.setFormatter(formatter)
             self.addHandler(handler)
         Logger.debug(f"Logger: __init__: Completed Updating Logger instance config with handler values: {self.handlers}")
