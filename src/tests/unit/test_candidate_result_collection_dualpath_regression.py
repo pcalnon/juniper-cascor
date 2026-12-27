@@ -295,6 +295,29 @@ class TestRemoteDispatchCandidateIdMapping:
         assert [r.candidate_id for r in results] == ([3] if kept else [])
 
     @pytest.mark.unit
+    def test_a_remote_candidate_carries_its_reported_correlation_and_identity(self):
+        """The unit rebuilt from a remote result reports the worker's correlation, uuid and index, as a local one does.
+
+        grow_network reads the pool's best unit's get_correlation() against the threshold, and add_unit records it. A
+        rebuilt unit left at the constructor's 0.0 stopped growth as "below_threshold" whenever a remote candidate won."""
+        import dataclasses
+
+        import torch
+
+        net = _make_network()
+        tasks = self._make_tasks([6])
+        coord = mock.MagicMock()
+        coord.collect_results.return_value = [dataclasses.replace(self._make_result(6), correlation=0.37)]
+        net._worker_coordinator = coord
+
+        (result,) = net._dispatch_to_remote_workers(tasks, torch.zeros((4, 2)), torch.zeros((4, 2)), torch.zeros((4, 2)))
+
+        assert result.correlation == pytest.approx(0.37)
+        assert result.candidate.get_correlation() == pytest.approx(0.37)
+        assert result.candidate.get_uuid() == "uuid-6"
+        assert result.candidate.candidate_index == 6
+
+    @pytest.mark.unit
     def test_global_candidate_ids_do_not_crash_conversion(self):
         """Remote results whose global id >= len(task_specs) must convert cleanly.
 

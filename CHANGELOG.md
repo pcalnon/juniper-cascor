@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A network trained with remote workers no longer stops growing when a remote candidate wins a pool.**
+  `_dispatch_to_remote_workers` rebuilt each remote result as a `CandidateUnit` whose correlation was the
+  constructor's 0.0, so `grow_network` read the winner as below the correlation threshold and ended training. A
+  deployed service with two workers grew no hidden unit where local training grew three. The rebuilt unit now carries
+  the correlation, uuid and index the worker reported. Released servers have the defect too (design note
+  `notes/JUNIPER_2026-12-24_JUNIPER-CASCOR_CANDIDATE-OBJECTIVE-AND-OPTIMIZER-METAPARAMETERS-DESIGN.md` §11.6.4a).
+
 ### Changed
 
 - **A trained candidate now keeps the weights of its best epoch, not its last: default results change**
