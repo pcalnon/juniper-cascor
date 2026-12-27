@@ -520,7 +520,7 @@ class CandidateUnit:
         epochs: int = _CANDIDATE_UNIT_EPOCHS_MAX,
         residual_error: torch.Tensor = None,
         learning_rate: float = _CANDIDATE_UNIT_LEARNING_RATE,
-        display_frequency: int = _CANDIDATE_UNIT_DISPLAY_FREQUENCY,
+        display_frequency: int | None = None,
     ) -> float:
         """
         Description:
@@ -531,7 +531,8 @@ class CandidateUnit:
             residual_error: Residual error from the network
             learning_rate: Learning rate for training
             epochs: Number of training epochs
-            display_frequency: Frequency of displaying training progress
+            display_frequency: How often this call logs its progress record (every Nth epoch); ``None`` uses the unit's
+                ``display_frequency`` (PLAN PR 2.6, LR-65)
         Notes:
             This method delegates to train_detailed() but returns only the correlation float.
             For full training details including the CandidateTrainingResult object, use train_detailed().
@@ -559,7 +560,7 @@ class CandidateUnit:
         epochs: int = _CANDIDATE_UNIT_EPOCHS_MAX,
         residual_error: torch.Tensor = None,
         learning_rate: float = _CANDIDATE_UNIT_LEARNING_RATE,
-        display_frequency: int = _CANDIDATE_UNIT_DISPLAY_FREQUENCY,
+        display_frequency: int | None = None,
         progress_callback=None,
     ) -> CandidateTrainingResult:
         """
@@ -571,7 +572,8 @@ class CandidateUnit:
             residual_error: Residual error from the network
             learning_rate: Learning rate for training
             epochs: Number of training epochs
-            display_frequency: Frequency of displaying training progress
+            display_frequency: How often this call logs its progress record (every Nth epoch); ``None`` uses the unit's
+                ``display_frequency`` (PLAN PR 2.6, LR-65)
         Notes:
             This method takes the input tensor, residual error, learning rate, and number of epochs.
             It performs a forward pass, calculates the correlation with the residual error, and updates the weights and bias accordingly.
@@ -583,14 +585,17 @@ class CandidateUnit:
             CandidateTrainingResult containing full training details
         """
         self.logger.trace("CandidateUnit: train: Starting training of Candidate Unit")
+        # PLAN PR 2.6 (juniper-ml logging plan; LR-65): the call's display_frequency decides this call's progress records.
+        # The checker was rebuilt from the unit's own value, so a frequency passed here did nothing.
+        display_frequency = self.display_frequency if display_frequency is None else display_frequency
         self.logger.debug(f"CandidateUnit: train: Input parameters - epochs: Type: {type(epochs)}, Value: {epochs}, learning_rate: Type: {type(learning_rate)}, Value: {learning_rate}, display_frequency: Type: {type(display_frequency)}, Value: {display_frequency}")
         self.logger.debug(f"CandidateUnit: train: Input Tensor (x): Shape: {x.shape}, Type: {type(x)}, Dtype: {x.dtype}, Dimensions: {x.dim()}, Length: {len(x)}")
         self.logger.debug(f"CandidateUnit: train: Residual Error Tensor: Shape: {residual_error.shape}, Type: {type(residual_error)}, Dtype: {residual_error.dtype}, Dimensions: {residual_error.dim()}, Length: {len(residual_error)}")
         self.logger.info(f"CandidateUnit: train: Training candidate unit for {epochs} epochs with learning rate {learning_rate} and display frequency {display_frequency}")
 
         # Initialize display progress frequency checker with candidate unit display frequency
-        self._candidate_display_progress = self._init_display_progress(display_frequency=self.display_frequency)
-        self.logger.verbose("CandidateUnit: train: Candidate display progress function initialized with display frequency: %s, _candidate_display_progress = %s", self.display_frequency, self._candidate_display_progress)
+        self._candidate_display_progress = self._init_display_progress(display_frequency=display_frequency)
+        self.logger.verbose("CandidateUnit: train: Candidate display progress function initialized with display frequency: %s, _candidate_display_progress = %s", display_frequency, self._candidate_display_progress)
         self._candidate_display_status = self._init_display_status(display_status=self.status_frequency)
         self.logger.verbose("CandidateUnit: train: Candidate display status function initialized with status frequency: %s, _candidate_display_status = %s", self.status_frequency, self._candidate_display_status)
 
@@ -619,13 +624,14 @@ class CandidateUnit:
             actual_epochs_completed = epoch + 1
             if _log_trace:
                 self.logger.trace("CandidateUnit: train: Starting training step for epoch %d", epoch + 1)
-            self.logger.info("CandidateUnit: train: Forward pass: UUID: %s, epoch: %d", self.uuid, epoch + 1)
+            # PLAN PR 2.6 (LR-64): per-epoch records are DEBUG; the progress record below stays INFO.
+            self.logger.debug("CandidateUnit: train: Forward pass: UUID: %s, epoch: %d", self.uuid, epoch + 1)
             output = self.forward(x)  # Forward pass for current input mini-batch (x)
 
             # Compute correlation with each output and use the maximum absolute correlation
-            self.logger.info("CandidateUnit: train: Calculating correlation: UUID: %s, epoch: %d", self.uuid, epoch + 1)
+            self.logger.debug("CandidateUnit: train: Calculating correlation: UUID: %s, epoch: %d", self.uuid, epoch + 1)
             candidate_training_result = self._get_correlations(output=output, residual_error=residual_error)
-            self.logger.info("CandidateUnit: train: Correlation result: UUID: %s, epoch: %d, correlation: %s", self.uuid, epoch + 1, candidate_training_result.correlation)
+            self.logger.debug("CandidateUnit: train: Correlation result: UUID: %s, epoch: %d, correlation: %s", self.uuid, epoch + 1, candidate_training_result.correlation)
             if _log_debug:
                 self.logger.debug("CandidateUnit: train: Correlation detail: self=%s, result=%s, all=%s", self.correlation, candidate_training_result.correlation, candidate_training_result.all_correlations)
 
@@ -1060,7 +1066,7 @@ class CandidateUnit:
                 self.logger.debug(f"CandidateUnit: _calculate_correlation: Clamping correlation {correlation:.10f} to 1.0 (floating-point overshoot)")
                 correlation = 1.0
 
-        self.logger.info(f"CandidateUnit: _calculate_correlation: Final correlation effectiveness: {correlation:.6f}")
+        self.logger.debug("CandidateUnit: _calculate_correlation: Final correlation effectiveness: %.6f", correlation)  # PLAN PR 2.6 (LR-64): once per epoch
 
         # Return correlation and components for gradient computation
         return (correlation, norm_output, norm_error, numerator_val, denominator_val)
