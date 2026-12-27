@@ -274,18 +274,22 @@ class TestGuardResolvesThroughTheSharedMemo(unittest.TestCase):
     """
 
     def test_a_guard_call_populates_the_shared_cache(self):
-        """The mutation check. Revert the call at ``isEnabledFor`` and only this test fails."""
+        """The mutation check. Revert the call at ``isEnabledFor`` and only this test fails.
+
+        Since PLAN PR 2.1 the shared memo of the configured level is ``_resolved_settings["level"]``, a number, which
+        ``isEnabledFor`` and ``_log_at_level`` both read and ``set_level`` clears. A guard that bypassed it would
+        re-resolve the level, environment included, on every call.
+        """
         with _RestoreLevel(Logger) as logger_cls:
             logger_cls.set_level("INFO")
-            logger_cls._invalidate_level_cache()
-            self.assertEqual(dict(logger_cls._level_number_cache), {}, "precondition: cache is empty")
+            self.assertNotIn("level", logger_cls._resolved_settings, "precondition: set_level clears the memo")
 
             logger_cls.isEnabledFor(logger_cls.VERBOSE)
 
-            self.assertIn(
-                logger_cls.get_level(),
-                logger_cls._level_number_cache,
-                "isEnabledFor must resolve the configured level through _resolve_level_number -- the same memo _filter_by_level uses. An empty cache here means the guard is back on the unmemoised getLevelNumber path, where every guarded call site in the repo pays ~4x to re-derive a constant. Nothing else in the suite detects that.",
+            self.assertEqual(
+                logger_cls._resolved_settings.get("level"),
+                logger_cls.INFO,
+                "isEnabledFor must read the configured level through _setting -- the same memo _log_at_level uses. An empty memo here means the guard resolves the level itself, paying the resolution (environment reads included) on every guarded call site in the repo. Nothing else in the suite detects that.",
             )
 
     def test_guard_and_filter_share_one_cache(self):

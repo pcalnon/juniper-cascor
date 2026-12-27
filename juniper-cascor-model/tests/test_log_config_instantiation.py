@@ -152,11 +152,14 @@ class TestLoggerClassMethodEdges:
     """Cover the residual class-method edges the ported suite leaves uncovered."""
 
     def test_is_enabled_for_defaults_to_notset_when_level_unmappable(self, restore_logging_state):
-        # When the configured level name cannot be mapped to a number, isEnabledFor must
-        # fall back to NOTSET (0) so every level is considered enabled.
+        # The name records the behaviour before juniper-ml logging plan PR 2.1: an unmappable
+        # configured level made isEnabledFor fall back to NOTSET (0), so every level was enabled.
+        # Since 2.1 the class level is always a table level: assigning an unknown name clears the
+        # class setting, and the level resolved from the environment and the constant decides.
         Logger._log_level = "NOT-A-REAL-LEVEL"
+        assert Logger.get_level() in Logger._level_names.values()
         assert Logger.isEnabledFor(logging.CRITICAL) is True
-        assert Logger.isEnabledFor(0) is True
+        assert Logger.isEnabledFor(0) is False
 
     def test_set_level_round_trips_name_and_number(self, restore_logging_state):
         Logger.set_level("DEBUG")

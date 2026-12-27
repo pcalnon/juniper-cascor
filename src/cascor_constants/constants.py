@@ -32,6 +32,11 @@ import os
 import pathlib
 import sys
 
+# juniper-logging 0.1.1 (PLAN PR 2.1, LR-10): the one level table every Juniper logger shares. cascor takes its level
+# numbers from it rather than restating them, and gains STATUS (22). AUDIT (25) is the audit channel's level, not one a
+# cascor record is emitted at, so it is not in cascor's table.
+from juniper_logging.levels import LEVELS as _JUNIPER_LOGGING_LEVELS
+
 #####################################################################################################################################################################################################
 # Add current and parent dir to Python path for imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -445,12 +450,14 @@ _PROJECT_LOG_DIR_OVERRIDE = os.environ.get("JUNIPER_CASCOR_LOG_DIR", "").strip()
 # (~/.local/state/... when unset; LR-C3). A checkout, and the image (which runs from /app/src), keep
 # <repo>/logs.
 _PROJECT_DIR_IS_INSTALLED = _PROJECT_SOURCE_DIR.name in ("site-packages", "dist-packages") or any(_PROJECT_DIR.is_relative_to(_prefix) for _prefix in {sys.prefix, sys.base_prefix})
-if _PROJECT_LOG_DIR_OVERRIDE:
-    _PROJECT_LOG_DIR_DEFAULT = pathlib.Path(_PROJECT_LOG_DIR_OVERRIDE).expanduser()
-elif _PROJECT_DIR_IS_INSTALLED:
-    _PROJECT_LOG_DIR_DEFAULT = pathlib.Path(os.environ.get("XDG_STATE_HOME", "").strip() or os.path.expanduser("~/.local/state"), "juniper", "juniper-cascor", _PROJECT_LOG_DIR_NAME_DEFAULT)
+if _PROJECT_DIR_IS_INSTALLED:
+    _PROJECT_LOG_DIR_CONSTANT = pathlib.Path(os.environ.get("XDG_STATE_HOME", "").strip() or os.path.expanduser("~/.local/state"), "juniper", "juniper-cascor", _PROJECT_LOG_DIR_NAME_DEFAULT)
 else:
-    _PROJECT_LOG_DIR_DEFAULT = pathlib.Path(_PROJECT_DIR, _PROJECT_LOG_DIR_NAME_DEFAULT)
+    _PROJECT_LOG_DIR_CONSTANT = pathlib.Path(_PROJECT_DIR, _PROJECT_LOG_DIR_NAME_DEFAULT)
+# _PROJECT_LOG_DIR_CONSTANT is the context's default, the application constant of LR-31; the class Logger resolves
+# JUNIPER_CASCOR_LOG_DIR and JUNIPER_LOG_DIR above it when it writes (LR-32). _PROJECT_LOG_DIR_DEFAULT keeps the
+# import-time override for the readers that take a fixed path (the service tier's fallback, LogConfig's defaults).
+_PROJECT_LOG_DIR_DEFAULT = pathlib.Path(_PROJECT_LOG_DIR_OVERRIDE).expanduser() if _PROJECT_LOG_DIR_OVERRIDE else _PROJECT_LOG_DIR_CONSTANT
 
 _PROJECT_CONFIG_DIR_NAME_DEFAULT = "conf"
 _PROJECT_CONFIG_DIR_DEFAULT = pathlib.Path(_PROJECT_DIR, _PROJECT_CONFIG_DIR_NAME_DEFAULT)
@@ -524,6 +531,7 @@ _PROJECT_LOG_LEVEL_NAME_FATAL = "FATAL"  # Custom level for fatal errors
 _PROJECT_LOG_LEVEL_NAME_CRITICAL = "CRITICAL"
 _PROJECT_LOG_LEVEL_NAME_ERROR = "ERROR"
 _PROJECT_LOG_LEVEL_NAME_WARNING = "WARNING"
+_PROJECT_LOG_LEVEL_NAME_STATUS = "STATUS"  # juniper-logging's level between INFO and WARNING (LR-10)
 _PROJECT_LOG_LEVEL_NAME_INFO = "INFO"
 _PROJECT_LOG_LEVEL_NAME_DEBUG = "DEBUG"
 _PROJECT_LOG_LEVEL_NAME_VERBOSE = "VERBOSE"  # Custom level for verbose logging
@@ -537,6 +545,7 @@ _PROJECT_LOG_LEVEL_NAMES_LIST = [
     _PROJECT_LOG_LEVEL_NAME_CRITICAL,
     _PROJECT_LOG_LEVEL_NAME_ERROR,
     _PROJECT_LOG_LEVEL_NAME_WARNING,
+    _PROJECT_LOG_LEVEL_NAME_STATUS,
     _PROJECT_LOG_LEVEL_NAME_INFO,
     _PROJECT_LOG_LEVEL_NAME_DEBUG,
     _PROJECT_LOG_LEVEL_NAME_VERBOSE,  # Custom level for verbose logging
@@ -546,14 +555,16 @@ _PROJECT_LOG_LEVEL_NAMES_LIST = [
 
 #############################################################################################S########################################################################################################
 # Define level number constants for all logging levels
-_PROJECT_LOG_LEVEL_NUMBER_FATAL = 60  # Custom level for fatal errors
-_PROJECT_LOG_LEVEL_NUMBER_CRITICAL = 50
-_PROJECT_LOG_LEVEL_NUMBER_ERROR = 40
-_PROJECT_LOG_LEVEL_NUMBER_WARNING = 30
-_PROJECT_LOG_LEVEL_NUMBER_INFO = 20
-_PROJECT_LOG_LEVEL_NUMBER_DEBUG = 10
-_PROJECT_LOG_LEVEL_NUMBER_VERBOSE = 5  # Custom level for verbose logging
-_PROJECT_LOG_LEVEL_NUMBER_TRACE = 1  # Custom level for trace logging
+# Read from juniper-logging's table, so the numbers cannot drift from every other Juniper logger's (LR-10).
+_PROJECT_LOG_LEVEL_NUMBER_FATAL = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_FATAL]  # 60, not stdlib's logging.FATAL
+_PROJECT_LOG_LEVEL_NUMBER_CRITICAL = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_CRITICAL]
+_PROJECT_LOG_LEVEL_NUMBER_ERROR = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_ERROR]
+_PROJECT_LOG_LEVEL_NUMBER_WARNING = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_WARNING]
+_PROJECT_LOG_LEVEL_NUMBER_STATUS = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_STATUS]  # 22
+_PROJECT_LOG_LEVEL_NUMBER_INFO = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_INFO]
+_PROJECT_LOG_LEVEL_NUMBER_DEBUG = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_DEBUG]
+_PROJECT_LOG_LEVEL_NUMBER_VERBOSE = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_VERBOSE]  # 5
+_PROJECT_LOG_LEVEL_NUMBER_TRACE = _JUNIPER_LOGGING_LEVELS[_PROJECT_LOG_LEVEL_NAME_TRACE]  # 1
 
 
 #############################################################################################S########################################################################################################
@@ -563,6 +574,7 @@ _PROJECT_LOG_LEVEL_NUMBERS_LIST = [
     _PROJECT_LOG_LEVEL_NUMBER_CRITICAL,
     _PROJECT_LOG_LEVEL_NUMBER_ERROR,
     _PROJECT_LOG_LEVEL_NUMBER_WARNING,
+    _PROJECT_LOG_LEVEL_NUMBER_STATUS,
     _PROJECT_LOG_LEVEL_NUMBER_INFO,
     _PROJECT_LOG_LEVEL_NUMBER_DEBUG,
     _PROJECT_LOG_LEVEL_NUMBER_VERBOSE,
@@ -589,6 +601,7 @@ _PROJECT_LOG_LEVEL_NUMBERS_DICT = dict(zip(_PROJECT_LOG_LEVEL_NAMES_LIST, _PROJE
 _PROJECT_LOG_LEVEL_CUSTOM_NAMES_LIST = [
     _PROJECT_LOG_LEVEL_NAME_TRACE,
     _PROJECT_LOG_LEVEL_NAME_VERBOSE,
+    _PROJECT_LOG_LEVEL_NAME_STATUS,
     _PROJECT_LOG_LEVEL_NAME_FATAL,
 ]
 
@@ -1242,6 +1255,11 @@ _LOGGER_LOG_LOGGING_CONFIGURED_DEFAULT = _PROJECT_LOG_LOGGING_CONFIGURED_DEFAULT
 _LOGGER_LOG_DATE_FORMAT = _LOG_CONFIG_LOG_DATE_FORMAT
 _LOGGER_LOG_FILE_NAME = _LOG_CONFIG_LOG_FILE_NAME
 _LOGGER_LOG_FILE_PATH = _LOG_CONFIG_LOG_FILE_PATH
+# PLAN PR 2.1 (LR-31, LR-32): the class Logger's application constants, the lowest layers it resolves when a value is
+# used. Neither carries an environment override, unlike _LOGGER_LOG_FILE_PATH and _LOGGER_LOG_LEVEL_NAME, which are read
+# at import for the constructors that still take them as defaults.
+_LOGGER_LOG_DIR_CONSTANT = _PROJECT_LOG_DIR_CONSTANT
+_LOGGER_LOG_LEVEL_NAME_CONSTANT = _PROJECT_LOG_LEVEL_NAME_INFO
 
 _LOGGER_LOG_FORMATTER_STRING = _LOG_CONFIG_LOG_FORMATTER_STRING
 _LOGGER_LOG_FORMATTER_STRING_CONSOLE = _PROJECT_LOG_FORMATTER_STRING_CONSOLE

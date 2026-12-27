@@ -131,6 +131,10 @@ dependencies = [
     # ERROR with a traceback on every one (juniper-ml#3072). 0.15.1 carried
     # it in the locks only, so a pip install could still resolve 0.8.0.
     "juniper-service-core>=0.8.1,<0.9.0",
+    # The Juniper level table and the precedence resolver, which the class Logger reads its level, directory, file,
+    # mode, format and console through when it uses them (juniper-ml logging plan PR 2.1; LR-10, LR-32). Stdlib-only.
+    # 0.1.0 reached TestPyPI only, so the floor is 0.1.1.
+    "juniper-logging>=0.1.1,<0.2.0",
 ]
 
 [project.optional-dependencies]

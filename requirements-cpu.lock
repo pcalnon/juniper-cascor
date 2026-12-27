@@ -117,11 +117,19 @@ juniper-cascor-protocol==0.2.0
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
+juniper-config-tools==0.1.1
+    # via
+    #   -c requirements.lock
+    #   juniper-logging
 juniper-data==0.18.1
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)
 juniper-data-client==0.6.0
+    # via
+    #   -c requirements.lock
+    #   juniper-cascor (pyproject.toml)
+juniper-logging==0.1.1
     # via
     #   -c requirements.lock
     #   juniper-cascor (pyproject.toml)

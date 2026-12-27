@@ -53,9 +53,13 @@ jinja2==3.1.6
     # via torch
 juniper-cascor-protocol==0.2.0
     # via juniper-cascor (pyproject.toml)
+juniper-config-tools==0.1.1
+    # via juniper-logging
 juniper-data==0.18.1
     # via juniper-cascor (pyproject.toml)
 juniper-data-client==0.6.0
+    # via juniper-cascor (pyproject.toml)
+juniper-logging==0.1.1
     # via juniper-cascor (pyproject.toml)
 juniper-model-core==0.3.2
     # via
