@@ -39,6 +39,8 @@ from typing import Any
 import numpy as np
 from juniper_cascor_protocol.worker import BinaryFrame, WorkerMessageType
 
+from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE
+
 # METRICS-MON R2.2.2: re-export the shared StrEnum under its historical
 # server-side alias. Worker stream code, tests, and downstream callers
 # that imported ``MessageType`` continue to work unchanged.
@@ -57,7 +59,8 @@ __all__ = [
 # Validation bounds (Section 12.7 of concurrency plan)
 _MAX_CORRELATION = 1.0
 _MIN_CORRELATION = 0.0
-_MAX_WEIGHT_MAGNITUDE = 100.0
+# The bound the local result check applies too (cascor_constants); it covers the bias as well as the weights.
+_MAX_WEIGHT_MAGNITUDE = _PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE
 # Cap tensor_manifest cardinality so a malformed/hostile result cannot force
 # the worker handler into an unbounded binary-receive loop (string manifests
 # would otherwise iterate character-by-character; huge dicts wait for N frames).
@@ -257,9 +260,9 @@ class WorkerProtocol:
             if np.any(np.isinf(arr)):
                 errors.append(f"Tensor {name}: contains Inf values")
 
-        # Check for weight magnitude (configurable). Empty arrays have no
-        # magnitude to evaluate — treat them as a validation error rather
-        # than letting ``np.max`` raise on a zero-size reduction.
+        # Check the weights' and the bias's magnitude against the bound the local check uses. Empty weights have no
+        # magnitude to evaluate — treat them as a validation error rather than letting ``np.max`` raise on a
+        # zero-size reduction. A bias that holds NaN or Inf is refused above, so its magnitude is checked only when finite.
         if "weights" in tensors:
             weights = tensors["weights"]
             if weights.size == 0:
@@ -268,6 +271,11 @@ class WorkerProtocol:
                 max_weight = float(np.max(np.abs(weights)))
                 if max_weight > _MAX_WEIGHT_MAGNITUDE:
                     errors.append(f"Weight magnitude too large: {max_weight:.2f} > {_MAX_WEIGHT_MAGNITUDE}")
+        bias = tensors.get("bias")
+        if bias is not None and bias.size > 0 and np.all(np.isfinite(bias)):
+            max_bias = float(np.max(np.abs(bias)))
+            if max_bias > _MAX_WEIGHT_MAGNITUDE:
+                errors.append(f"Bias magnitude too large: {max_bias:.2f} > {_MAX_WEIGHT_MAGNITUDE}")
 
         return errors
 

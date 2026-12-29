@@ -355,11 +355,21 @@ class TestValidateTensors:
         assert any("Inf" in e for e in errors)
 
     def test_weight_magnitude_check(self):
-        """Excessive weight magnitude produces error."""
+        """A weight above the shared bound of 20 produces an error; one at the bound does not (the old bound was 100)."""
         manifest = {"weights": {"shape": [4], "dtype": "float32"}}
-        arr = np.array([1.0, 200.0, 3.0, 4.0], dtype=np.float32)
+        arr = np.array([1.0, -21.0, 3.0, 4.0], dtype=np.float32)
         errors = WorkerProtocol.validate_tensors({"weights": arr}, manifest)
         assert any("magnitude" in e for e in errors)
+        at_bound = np.array([1.0, -20.0, 3.0, 4.0], dtype=np.float32)
+        assert WorkerProtocol.validate_tensors({"weights": at_bound}, manifest) == []
+
+    def test_bias_magnitude_check(self):
+        """The bias is held to the same bound as the weights, as the local result check holds it."""
+        manifest = {"weights": {"shape": [4], "dtype": "float32"}, "bias": {"shape": [], "dtype": "float32"}}
+        weights = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+        errors = WorkerProtocol.validate_tensors({"weights": weights, "bias": np.array(-25.0, dtype=np.float32)}, manifest)
+        assert any("Bias magnitude" in e for e in errors)
+        assert WorkerProtocol.validate_tensors({"weights": weights, "bias": np.array(19.5, dtype=np.float32)}, manifest) == []
 
     def test_manifest_missing_shape_returns_error(self):
         """Malformed manifest without shape must not raise KeyError."""

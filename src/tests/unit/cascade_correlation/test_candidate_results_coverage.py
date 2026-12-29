@@ -78,15 +78,15 @@ class TestValidateTrainingResult:
         assert simple_network._validate_training_result(result) is False
 
     def test_elevated_weight_magnitude_warns_but_passes(self, simple_network):
-        # 100 < |w| <= 1000 -> elevated warning, still valid.
+        # 10 < |w| <= 20 (half the bound, the bound) -> elevated warning, still valid.
         result = CandidateTrainingResult(correlation=0.5)
-        result.candidate = _candidate_with_weights([200.0])
+        result.candidate = _candidate_with_weights([15.0])
         assert simple_network._validate_training_result(result) is True
 
     def test_over_limit_weight_magnitude_rejected(self, simple_network):
-        # |w| > _RESULT_MAX_WEIGHT_MAGNITUDE (1000) -> rejected.
+        # |w| > _RESULT_MAX_WEIGHT_MAGNITUDE (20, the bound the remote check shares) -> rejected; 25 passed the old 1000.
         result = CandidateTrainingResult(correlation=0.5)
-        result.candidate = _candidate_with_weights([2000.0])
+        result.candidate = _candidate_with_weights([25.0])
         assert simple_network._validate_training_result(result) is False
 
 

@@ -136,6 +136,7 @@ from cascor_constants.constants import (  # TODO: Commented out for F401 complia
 # forkserver candidate worker, which imports this module to unpickle its Process target and
 # never plots (measured: `import cascade_correlation` = 1,334 modules with matplotlib; 1,110
 # without it). See the constructor and plot helpers for the local imports.
+from cascor_constants.constants_candidates.constants_candidates import _PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE
 from log_config.log_config import LogConfig
 from log_config.logger.logger import Logger
 
@@ -2917,8 +2918,9 @@ class CascadeCorrelationNetwork:
                 results.append((task[0], task[1][4] if len(task[1]) > 4 else None, 0.0, None))
         return results
 
-    # Maximum absolute weight/bias magnitude allowed in training results (V-4 threat model)
-    _RESULT_MAX_WEIGHT_MAGNITUDE = 1000.0
+    # Maximum absolute weight/bias magnitude allowed in training results (V-4 threat model): the bound the remote result
+    # check applies too (cascor_constants). A result above half of it is still accepted, with a warning.
+    _RESULT_MAX_WEIGHT_MAGNITUDE = _PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE
 
     def _validate_training_result(self, result) -> bool:
         """Validate a CandidateTrainingResult from the result queue.
@@ -2954,8 +2956,8 @@ class CascadeCorrelationNetwork:
                     if torch.isnan(param).any() or torch.isinf(param).any():
                         self.logger.warning(f"CascadeCorrelationNetwork: _validate_training_result: candidate {param_name} contains NaN or Inf")
                         return False
-                    if param.abs().max().item() > 100.0:
-                        self.logger.warning(f"CascadeCorrelationNetwork: _validate_training_result: candidate {param_name} magnitude {param.abs().max().item():.2f} is elevated (threshold {self._RESULT_MAX_WEIGHT_MAGNITUDE})")
+                    if param.abs().max().item() > self._RESULT_MAX_WEIGHT_MAGNITUDE / 2:
+                        self.logger.warning(f"CascadeCorrelationNetwork: _validate_training_result: candidate {param_name} magnitude {param.abs().max().item():.2f} is elevated (limit {self._RESULT_MAX_WEIGHT_MAGNITUDE})")
                     if param.abs().max().item() > self._RESULT_MAX_WEIGHT_MAGNITUDE:
                         self.logger.warning(f"CascadeCorrelationNetwork: _validate_training_result: candidate {param_name} magnitude {param.abs().max().item():.2f} exceeds limit {self._RESULT_MAX_WEIGHT_MAGNITUDE}")
                         return False

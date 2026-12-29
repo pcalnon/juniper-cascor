@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A trained candidate whose largest weight or bias exceeds 20 is refused, by the local and the remote result check
+  alike.** One constant, `_PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE` (also in juniper-cascor-model's
+  copy), replaces the remote check's 100 and the local check's 1000. The remote check now covers the bias, as the
+  local one did, and the local warning fires above 10, half the bound. No ordinary run measured comes near it: the
+  largest weight across the golden and unit suites, the service at the REST defaults (local and with a remote worker)
+  and the direct CLI spiral run was 2.4. A refused candidate still stalls its round (300 s locally; remotely the
+  worker drops out of the pool), as before. Design note `notes/JUNIPER_2026-12-29_JUNIPER-CASCOR_CANDIDATE-WEIGHT-BOUND.md`.
+
 ## [0.17.0] - 2026-12-27
 
 ### Fixed
