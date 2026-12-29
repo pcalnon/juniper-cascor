@@ -284,6 +284,15 @@ _PROJECT_MODEL_CANDIDATE_WEIGHT_SELECTION_LAST = "last"
 
 
 #####################################################################################################################################################################################################
+# Define the largest |weight| or |bias| a trained candidate may carry back to the network (the result checks, V-4 training-poisoning defense).
+# One bound for both paths: the remote result check (api/workers/protocol.py) and the local one (CascadeCorrelationNetwork._validate_training_result)
+# refuse a candidate whose largest weight or bias exceeds it; the local check warns above half of it. 20 is the Overtoad's ruling of 2026-12-29, to be
+# re-evaluated by further testing; until then the remote check allowed 100 (weights only) and the local one 1000
+# (notes/JUNIPER_2026-12-29_JUNIPER-CASCOR_CANDIDATE-WEIGHT-BOUND.md).
+_PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE = 20.0
+
+
+#####################################################################################################################################################################################################
 # Define constants for the Cascade Correlation Network training parameters, Patience -- length of time to wait for improvement before stopping training for candidate units
 # The patience is in number of epochs, so a patience of 10 means that if there is no improvement in the error for 10 consecutive epochs, the training will stop.
 # NOTE: This value is meaningless if it is greater than or equal to the number of Candidate Training Epochs.
