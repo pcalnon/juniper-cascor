@@ -5,7 +5,7 @@
 **Author**: Paul Calnon
 **License**: MIT License
 **Version**: 0.17.0
-**Last Updated**: 2026-12-27
+**Last Updated**: 2026-12-29
 
 ---
 
@@ -650,8 +650,8 @@ The two pure-stdlib git-diff screens are now **consumed from the published `juni
 - `juniper-docs-additions-check` — markdown deletion-magnitude screen over the package's universal default docs cluster (`AGENTS.md` + `docs/**` + `notes/**`, so no `--scope` is needed); FAIL on a deleted heading or a run of ≥ N consecutive deleted lines, WARN on small in-place swaps. Escape hatch: an `Allow-Docs-Rewrite: <path>` commit trailer.
 
 **`Sequence Safety` is a REQUIRED status check** in the `main` ruleset (`juniper-cascor-rules`, id `15081045`), so a red run blocks the merge. `sequence-safety.yml` is standalone, so its job is not in `ci.yml`'s Quality Gate `needs:` (a `needs:` entry can only name a job in the same workflow): **a green Quality Gate does not mean mergeable**. Read the ruleset, not prose: `gh api repos/pcalnon/juniper-cascor/rules/branches/main --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'`.
-`sequence-safety.yml` fails the PR on an unwaived finding. The Overtoad's `allow-symbol-loss` / `docs-rewrite` labels demote that screen to WARN-only (`--advisory`, exit 0), which can green the required context but not the post-merge net: there only the commit trailers above waive, so carry them into the squash message.
-`main-verify.yml` is that bypass-proof net, on every push to `main` — not a PR status check (catch-up base sweeps any `[skip ci]` window; a stable-title tracking issue is upserted on failure). Both `pip install "juniper-ci-tools>=0.9.0,<0.10.0"` then invoke the console scripts.
+`sequence-safety.yml` fails the PR on an unwaived finding. The Overtoad's `allow-symbol-loss` / `docs-rewrite` labels make that screen WARN-only (`--advisory`, exit 0 unless a test is lost), which can green the required check but not the post-merge net: there only the trailers above waive, so carry them into the squash message.
+`main-verify.yml` is that bypass-proof net, on every push to `main` — not a PR status check (catch-up base sweeps any `[skip ci]` window; a stable-title tracking issue is upserted on failure). Both `pip install "juniper-ci-tools>=0.11.1,<0.12.0"` then invoke the console scripts.
 v1 defers the post-merge regression battery (cascor's suite is heavy) and Slack notify (no webhook secret) — see the workflow header comments.
 The screens' canonical regression suite lives in the `juniper-ci-tools` package; `src/tests/unit/test_sequence_safety_retired.py` is cascor's local guard that the inline copy stays deleted and the workflow pins keep admitting the packaged version.
 
