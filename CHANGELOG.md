@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`juniper-logging` is admitted up to `<0.3.0`** (was `<0.2.0`), here and in juniper-cascor-model. juniper-logging
+  0.2.0 changes one thing: an unset mode is `12factor` under systemd only when `JOURNAL_STREAM` names the process's
+  own stdout or stderr, so a process that merely inherited `INVOCATION_ID` (an IDE terminal, an agent session, a
+  `nohup` launch) defaults to `custom` and writes its log file. No code here changes, the locks keep 0.1.1, and every
+  route that names a mode still outranks the default. Under `<0.2.0`, pip could not install juniper-logging 0.2.0
+  beside juniper-cascor.
 - **A trained candidate whose largest weight or bias exceeds 20 is refused, by the local and the remote result check
   alike.** One constant, `_PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE` (also in juniper-cascor-model's
   copy), replaces the remote check's 100 and the local check's 1000. The remote check now covers the bias, as the
