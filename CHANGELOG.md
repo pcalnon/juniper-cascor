@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-30
+
 ### Security
 
 - **`GET /v1/health/live` no longer returns an exception's text** (security audit finding SEC-F35; CodeQL
