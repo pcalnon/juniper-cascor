@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`GET /v1/health/live` no longer returns an exception's text** (security audit finding SEC-F35; CodeQL
+  `py/stack-trace-exposure`). The route answers without authentication, and its 503 body carried `str(exc)` of
+  whatever the liveness tick raised. The tick now returns its two reasons (`lifecycle manager not bound on app.state`,
+  `lifecycle heartbeat stale (> Ns)`), which the body carries as before; when the tick raises, the body says
+  `liveness tick raised an exception; see the service log` and the exception goes to the log. Status codes and the
+  body's keys are unchanged.
+
 ## [0.17.1] - 2026-12-30
 
 ### Changed
