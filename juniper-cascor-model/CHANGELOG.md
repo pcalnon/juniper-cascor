@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
+### Added
+
+- **`cascor_constants` carries `_PROJECT_MODEL_CANDIDATE_RESULT_MAX_WEIGHT_MAGNITUDE` (20.0)**, the mirror of the
+  bound juniper-cascor's two candidate result checks use from 0.17.1 (juniper-cascor#856; design note
+  `notes/JUNIPER_2026-12-29_JUNIPER-CASCOR_CANDIDATE-WEIGHT-BOUND.md`). Nothing in this package reads it:
+  `CandidateUnit` trains as in 0.3.0.
+
 ### Changed
 
 - **`juniper-logging` is admitted up to `<0.3.0`** (was `<0.2.0`). juniper-logging 0.2.0 changes one thing: an unset
