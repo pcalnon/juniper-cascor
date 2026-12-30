@@ -4,7 +4,7 @@
 **Repository**: pcalnon/juniper-cascor
 **Author**: Paul Calnon
 **License**: MIT License
-**Version**: 0.17.1
+**Version**: 0.17.2
 **Last Updated**: 2026-12-30
 
 ---
