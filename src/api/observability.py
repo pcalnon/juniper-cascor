@@ -49,6 +49,26 @@ from cascor_constants.constants_logging.constants_logging import _LOGGER_SENTRY_
 _SERVICE_NAME_DEFAULT: str = "juniper-cascor"
 _NAMESPACE_DEFAULT: str = "juniper_cascor"
 
+# Every character ``str.splitlines`` ends a line at, with the escape the one-line console writes in its place: the
+# set juniper-logging's one-line text format escapes from 0.2.1. A line feed alone is not enough: a terminal or a log
+# viewer may also break a line at a carriage return or at U+2028.
+_LINE_BREAKS = str.maketrans({"\n": "\\n", "\r": "\\r", "\v": "\\x0b", "\f": "\\x0c", "\x1c": "\\x1c", "\x1d": "\\x1d", "\x1e": "\\x1e", "\x85": "\\x85", "\u2028": "\\u2028", "\u2029": "\\u2029"})
+
+
+class _OneLineFormatter(logging.Formatter):
+    """What ``inner`` formats, with every line break escaped, so one record is one line (security audit finding SEC-F35).
+
+    The service logs strings a caller or a worker chose (a task id, a client name) with ``%s``. Unescaped, a line
+    break in one starts what reads as a second record. A traceback becomes one line too.
+    """
+
+    def __init__(self, inner: logging.Formatter) -> None:
+        super().__init__()
+        self._inner = inner
+
+    def format(self, record: logging.LogRecord) -> str:
+        return self._inner.format(record).translate(_LINE_BREAKS)
+
 
 def _resolve_log_dir() -> Path:
     """Resolve the absolute log directory path.
@@ -84,9 +104,12 @@ def configure_logging(log_level: str | None = None, log_format: str | None = Non
     and the constants. Every cascor level keeps its number at the root: VERBOSE and TRACE no longer collapse to INFO,
     and a name cascor does not know raises ``ValueError`` instead of becoming INFO (LR-15, LR-36).
 
-    In 12-factor mode records go to stdout only and no file is opened (LR-02, ruling C8). In custom mode the console is
-    stderr, as before, and the file is the class Logger's file for this process, written through ``ProcessFileHandler``,
-    so the service, the engine's class path and its YAML path share one file and one rotation owner (LR-43, LR-44).
+    In 12-factor mode records go to stdout only and no file is opened (LR-02, ruling C8), and a text record is one
+    line: every line break in it is escaped (``_OneLineFormatter``), as juniper-logging's one-line format does, so a
+    request or worker string logged with ``%s`` cannot start what reads as a second record. In custom mode the console
+    is stderr, as before, a record keeps its line breaks (LR-03), and the file is the class Logger's file for this
+    process, written through ``ProcessFileHandler``, so the service, the engine's class path and its YAML path share
+    one file and one rotation owner (LR-43, LR-44).
     Text records carry the ISO 8601 UTC stamp with milliseconds, as every cascor writer does (PLAN PR 2.5).
     JSON (``log_format='json'``) applies to the console; the file keeps the text shape. The shared lib's
     :func:`juniper_observability.configure_logging` is not called: it has no notion of cascor's file.
@@ -115,7 +138,8 @@ def configure_logging(log_level: str | None = None, log_format: str | None = Non
     if Logger.get_format() == LOG_FORMAT_JSON:
         console_handler.setFormatter(JuniperJsonFormatter(service=service_name))
     else:
-        console_handler.setFormatter(UtcFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+        text_formatter = UtcFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        console_handler.setFormatter(_OneLineFormatter(text_formatter) if twelve_factor else text_formatter)
     root.addHandler(console_handler)
 
     if twelve_factor:
