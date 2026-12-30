@@ -618,7 +618,13 @@ export JUNIPER_CASCOR_LOG_DIR=/path/to/logs
 export JUNIPER_CASCOR_LOG_MODE=custom
 ```
 
-**What each context gets by default.** Under systemd (`INVOCATION_ID` or `JOURNAL_STREAM` set), Kubernetes (`KUBERNETES_SERVICE_HOST`) or a container (`/.dockerenv`), the mode is `12factor`: records go to stdout, timestamps in ISO 8601 UTC, and no file is written. Anywhere else the mode is `custom`: records go to the console and to `juniper_cascor.<pid>.log`, which rotates at 10 MB and keeps 5 backups. A checkout (and the image, when set to custom) writes that file under `<repo>/logs/`; an installed copy, such as the worker's wheel, writes it under `$XDG_STATE_HOME/juniper/juniper-cascor/logs/` (`~/.local/state/...` when unset), never inside the environment. The level defaults to `INFO` (20) everywhere.
+**What each context gets by default.** Under systemd (from juniper-logging 0.2.0, only when the journal holds the process's own stdout or stderr; with 0.1.x, whenever `INVOCATION_ID` or `JOURNAL_STREAM` is set), Kubernetes (`KUBERNETES_SERVICE_HOST`) or a container (`/.dockerenv`), the mode is `12factor`: records go to stdout, timestamps in ISO 8601 UTC, and no file is written. Anywhere else the mode is `custom`: records go to the console and to `juniper_cascor.<pid>.log`, which rotates at 10 MB and keeps 5 backups. A checkout (and the image, when set to custom) writes that file under `<repo>/logs/`; an installed copy, such as the worker's wheel, writes it under `$XDG_STATE_HOME/juniper/juniper-cascor/logs/` (`~/.local/state/...` when unset), never inside the environment. The level defaults to `INFO` (20) everywhere.
+
+**systemd units.** `scripts/juniper-cascor.service` is a user unit: it runs in `12factor` mode and the journal keeps its records
+(`journalctl --user -u juniper-cascor`). `scripts/juniper-cascor@.service` is a system unit whose instance is the account it runs as
+(`juniper-cascor@alice`); it appends stdout and stderr to `/var/log/juniper/juniper-cascor.log`. Create that directory before the first
+start, as the unit's header shows: systemd opens the file before it creates `LogsDirectory`, and the start fails with status
+`209/STDOUT` otherwise. Nothing rotates the file. Both units set `JUNIPER_CASCOR_LOG_MODE`; a value in `.env` overrides it.
 
 `CASCOR_LOG_LEVEL` still works with a `DeprecationWarning`, and `JUNIPER_CASCOR_LOG_LEVEL` wins when both are set. An invalid value prints one notice on stderr and falls back to the constant; it does not raise. A log file cascor cannot write falls back to the console with one notice on stderr; training continues.
 

@@ -1,0 +1,82 @@
+# =============================================================================
+# juniper-cascor — systemd SYSTEM Service Unit (template: the instance is the account)
+#
+# Runs the same checkout as juniper-cascor.service, from /home/<account>, but is
+# started by the system manager and logs to /var/log/juniper/juniper-cascor.log.
+#
+# Installation, for the account "alice":
+#   # systemd opens the log file before it creates LogsDirectory, so without this
+#   # line the first start fails with status 209/STDOUT.
+#   sudo install -d -o alice -g alice -m 0750 /var/log/juniper
+#   sudo cp scripts/juniper-cascor@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now juniper-cascor@alice
+#
+# Logs:
+#   tail -f /var/log/juniper/juniper-cascor.log
+#   Nothing rotates this file. With logrotate, use `copytruncate`: systemd keeps it open.
+#
+# Prerequisites:
+#   - conda environment "JuniperCascor1" with all dependencies installed
+#     (the unified Py3.13+torch env; the historic "JuniperCascor" is now -DEPRECATED — G-13)
+#   - .env file configured in the project root (see .env.example)
+#   - juniper-data service running (or JUNIPER_DATA_URL set)
+# =============================================================================
+
+[Unit]
+Description=Juniper CasCor — Cascade Correlation Neural Network Training Service
+Documentation=https://github.com/pcalnon/juniper-cascor
+After=network-online.target juniper-data@%i.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+LogsDirectory=juniper
+LogsDirectoryMode=0750
+StandardOutput=append:/var/log/juniper/juniper-cascor.log
+StandardError=append:/var/log/juniper/juniper-cascor.log
+WorkingDirectory=/home/%i/Development/python/Juniper/juniper-cascor/src
+# Records go to stdout, which systemd appends to the log file. The mode must be named: with both
+# streams in a file, juniper-logging 0.2 would pick `custom` and also write its own file.
+# The directory is used only if .env sets JUNIPER_CASCOR_LOG_MODE=custom.
+Environment=JUNIPER_CASCOR_LOG_MODE=12factor
+Environment=JUNIPER_CASCOR_LOG_DIR=/home/%i/Development/python/Juniper/juniper-cascor/logs
+EnvironmentFile=-/home/%i/Development/python/Juniper/juniper-cascor/.env
+ExecStart=/opt/miniforge3/envs/JuniperCascor1/bin/python server.py
+Restart=on-failure
+RestartSec=5
+
+# Resource limits (higher for training workloads)
+MemoryMax=4G
+CPUQuota=400%
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=-/home/%i/Development/python/Juniper/juniper-cascor/logs
+ReadWritePaths=-/home/%i/Development/python/Juniper/juniper-cascor/data
+# ONE snapshot root for every stack origin -- this service, the direct CLI, and the
+# container (which bind-mounts this same host directory). Replaces two entries that
+# tracked two now-superseded roots: src/cascor_snapshots (historical direct-CLI) and
+# <repo>/snapshots (the short-lived service root between cascor#537 and the
+# storage-convention ruling). Without an entry here, ProtectSystem=strict +
+# ProtectHome=read-only EPERM every POST /v1/snapshots save -- silently, since the
+# save path only warns. KEEP THIS IN STEP with _get_snapshots_dir
+# (api/lifecycle/manager.py) or saves start failing with no other signal.
+#
+# The leading '-' matters: systemd FAILS a unit whose ReadWritePaths= names a path that
+# does not exist, and under ProtectSystem=strict the service cannot create it itself.
+# Both entries this replaces lacked the prefix AND pointed at directories that no longer
+# exist, so the unit as shipped could not start -- a latent break the rename would have
+# carried forward. The directory is now also tracked via cascor-snapshots/.gitkeep, so a
+# fresh clone has it; the '-' is the belt to that braces.
+ReadWritePaths=-/home/%i/Development/python/Juniper/juniper-cascor/cascor-snapshots
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+
+[Install]
+WantedBy=multi-user.target
