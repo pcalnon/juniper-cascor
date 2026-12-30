@@ -31,7 +31,9 @@ dependencies = [
     "PyYAML>=6.0",
     # The Juniper level table and the precedence resolver (juniper-ml logging plan PR 2.1, decision D1): stdlib-only,
     # so the worker and the accelerator boards gain no web stack. 0.1.0 reached TestPyPI only, so the floor is 0.1.1.
-    "juniper-logging>=0.1.1,<0.2.0",
+    # Ceiling <0.3.0 (was <0.2.0): 0.2.0 changes only which mode an unset mode means (default_mode reads "under
+    # systemd" from the process's own streams), and this package's logger passes the mode through the same resolver.
+    "juniper-logging>=0.1.1,<0.3.0",
 ]
 
 [project.optional-dependencies]
