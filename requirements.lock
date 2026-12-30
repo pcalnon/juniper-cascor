@@ -4,7 +4,7 @@ annotated-doc==0.0.7
     # via fastapi
 annotated-types==0.9.0
     # via pydantic
-anyio==4.16.0
+anyio==4.17.0
     # via
     #   fastapi
     #   starlette
@@ -29,7 +29,7 @@ cuda-toolkit==13.2.2
     # via torch
 cycler==0.12.1
     # via matplotlib
-fastapi==0.170.1
+fastapi==0.170.4
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-service-core
@@ -53,13 +53,13 @@ jinja2==3.1.6
     # via torch
 juniper-cascor-protocol==0.2.0
     # via juniper-cascor (pyproject.toml)
-juniper-config-tools==0.1.1
+juniper-config-tools==0.1.2
     # via juniper-logging
 juniper-data==0.18.1
     # via juniper-cascor (pyproject.toml)
 juniper-data-client==0.6.0
     # via juniper-cascor (pyproject.toml)
-juniper-logging==0.1.1
+juniper-logging==0.1.2
     # via
     #   juniper-cascor (pyproject.toml)
     #   juniper-observability
