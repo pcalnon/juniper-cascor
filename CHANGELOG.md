@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-30
+
 ### Changed
 
 - **`juniper-logging` is admitted up to `<0.3.0`** (was `<0.2.0`), here and in juniper-cascor-model. juniper-logging
