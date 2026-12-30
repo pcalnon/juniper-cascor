@@ -1,7 +1,9 @@
 """Unit tests for the API observability module."""
 
+import io
 import json
 import logging
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -123,6 +125,38 @@ class TestConfigureLogging:
         configure_logging("INFO", "text", "test-service")
         # configure_logging removes all handlers and adds StreamHandler + ProcessFileHandler
         assert len(root.handlers) == 2
+
+    @staticmethod
+    def _console_output_of_a_record_carrying_every_line_break(mode: str) -> str:
+        """What the service's console writes, in ``mode``, for one worker-pool record whose argument holds every line break."""
+        # Derived from the interpreter, not from the code under test: each character ``str.splitlines`` ends a line at.
+        line_breaks = [chr(code) for code in range(sys.maxunicode + 1) if len(f"a{chr(code)}b".splitlines()) == 2]
+        assert len(line_breaks) == 10 and {"\n", "\r", "\u2028"} <= set(line_breaks)
+        Logger.set_mode(mode)
+        configure_logging("INFO", "text", "test-service")
+        (console,) = [h for h in logging.getLogger().handlers if type(h) is logging.StreamHandler]
+        console.setStream(io.StringIO())
+        client_name = "name" + "".join(f"{ch}forged {index}" for index, ch in enumerate(line_breaks))
+        try:
+            raise ValueError("first\nsecond")
+        except ValueError:
+            logging.getLogger("juniper_service_core.workers.registry").info("Worker registered: %s (client_name=%s)", "w1", client_name, exc_info=True)
+        return console.stream.getvalue()
+
+    def test_twelve_factor_text_console_writes_one_line_whatever_line_break_a_record_carries(self):
+        """SEC-F35: a string a worker chose, logged with ``%s``, cannot start what reads as a second record on stdout."""
+        output = self._console_output_of_a_record_carrying_every_line_break("12factor")
+        assert output.endswith("\n") and len(output.splitlines()) == 1, output
+        line = output[:-1]
+        for escaped in ("name\\nforged 0", "\\rforged", "\\u2028forged", "\\u2029forged", "\\x85forged", "ValueError: first\\nsecond"):
+            assert escaped in line, escaped
+        assert "Worker registered: w1 (client_name=name" in line and "Traceback (most recent call last):" in line
+
+    def test_custom_mode_text_console_keeps_a_record_as_written(self):
+        """LR-03: custom mode writes a multi-line message and a traceback on their own lines."""
+        output = self._console_output_of_a_record_carrying_every_line_break("custom")
+        assert "name\nforged 0" in output and "ValueError: first\nsecond" in output
+        assert len(output.splitlines()) > 10
 
 
 @pytest.mark.unit
