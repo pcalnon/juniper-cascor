@@ -21,6 +21,7 @@ and seed-03).
 """
 
 import importlib.metadata
+import logging
 import time
 
 from fastapi import APIRouter, Request, Response
@@ -44,20 +45,28 @@ try:
 except importlib.metadata.PackageNotFoundError:  # pragma: no cover - source checkout
     _API_VERSION = "0.0.0-dev"
 
+logger = logging.getLogger("juniper_cascor.api.routes.health")
+
 router = APIRouter(tags=["health"])
 
+# The whole of what a caller is told when the tick raises; the exception is logged.
+LIVENESS_TICK_RAISED = "liveness tick raised an exception; see the service log"
 
-def _liveness_tick(request: Request) -> None:
+
+def _liveness_tick(request: Request) -> str | None:
     """Run the juniper-cascor liveness tick.
 
     Pure in-process work: consults ``app.state.lifecycle.is_alive()``.
-    Raises if the lifecycle is missing or the heartbeat is stale.
+    Returns ``None`` when the service is alive, and otherwise why not (the
+    lifecycle is missing, or the heartbeat is stale), in words written here
+    and safe to return to an unauthenticated caller.
     """
     lifecycle = getattr(request.app.state, "lifecycle", None)
     if lifecycle is None:
-        raise RuntimeError("lifecycle manager not bound on app.state")
+        return "lifecycle manager not bound on app.state"
     if not lifecycle.is_alive(stale_after_seconds=LIVENESS_STALENESS_SECONDS):
-        raise RuntimeError(f"lifecycle heartbeat stale (> {LIVENESS_STALENESS_SECONDS}s)")
+        return f"lifecycle heartbeat stale (> {LIVENESS_STALENESS_SECONDS}s)"
+    return None
 
 
 @router.get("/health", operation_id="health_check")
@@ -100,14 +109,19 @@ async def liveness_probe(request: Request, response: Response) -> dict:
     """
     started = time.perf_counter()
     try:
-        _liveness_tick(request)
-    except Exception as exc:  # noqa: BLE001 — health probe must surface every failure
+        failure = _liveness_tick(request)
+    except Exception:  # noqa: BLE001 — health probe must surface every failure
+        # This route answers without authentication, and an exception's text can
+        # name a path, a host or a credential: it goes to the log, not the caller.
+        logger.exception("liveness tick raised")
+        failure = LIVENESS_TICK_RAISED
+    if failure is not None:
         duration_ms = int((time.perf_counter() - started) * 1000)
         response.status_code = 503
         return {
             "status": "unresponsive",
             "tick": "juniper-cascor",
-            "error": str(exc),
+            "error": failure,
             "duration_ms": duration_ms,
         }
 
