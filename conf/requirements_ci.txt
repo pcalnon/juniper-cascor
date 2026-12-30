@@ -9,7 +9,7 @@
 # File Path:     Juniper/juniper-cascor/conf/
 #
 # Date:          2025-12-06
-# Last Modified: 2026-05-19
+# Last Modified: 2026-12-30
 #
 # License:       MIT License
 # Copyright:     Copyright (c) 2024-2026 Paul Calnon
@@ -88,7 +88,7 @@ juniper-cascor-protocol==0.2.0
 juniper-cascor-worker==0.6.1
 juniper-data==0.18.0
 juniper-data-client==0.6.0
-juniper-doc-tools==0.1.2
+juniper-doc-tools==0.2.0
 juniper-observability==0.4.4
 keyring==25.7.0
 kiwisolver==1.5.1
