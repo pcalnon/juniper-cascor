@@ -206,7 +206,7 @@ class TestProbeDependency:
             result = probe_dependency("Test Service", "http://localhost:9999/v1/health/live", timeout=1.0)
             assert result.status == "unhealthy"
             assert result.latency_ms is not None
-            assert "ConnectionRefusedError" in result.message
+            assert result.message  # its text is juniper-observability's: 0.5.2 replaced the exception with a fixed sentence
 
     def test_probe_timeout(self):
         """Test probing a service that times out."""
@@ -215,7 +215,7 @@ class TestProbeDependency:
         with patch("juniper_observability.health.probe.urllib.request.urlopen", side_effect=URLError("timeout")):
             result = probe_dependency("Slow Service", "http://localhost:8100/v1/health/live", timeout=0.1)
             assert result.status == "unhealthy"
-            assert "URLError" in result.message
+            assert result.message
 
 
 @pytest.mark.unit
